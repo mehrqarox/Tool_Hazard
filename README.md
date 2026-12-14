@@ -11,6 +11,7 @@ Originally started as White Day Mod Tool, which itself was a restart of a prior 
   * Support for EMD/PLD viewing & editing for RE1,2,3
   * Support for Message (.MSG) file editing for RE1,2,3
   * Support for viewing PIX files and converting them to PNG and BMP and vice versa; supports both singular pix (like TITLE.PIX) and small icons pix sheets (like ITEM_ALL.PIX)
+  * Background viewer for BSS (PS1), RE1 PC PAK/PCK and RE2 PC ADT images, with chunk navigation and PNG/BMP export.
   * SCD OpCode Editor (Only Biohazard 3 tested); with drag-drop updatable opcode database in the form of .json files
   * Support for RE2 (1998) PC Sound Files, complete with playback, export, repack, with OGG support as well.
   * Classic Rebirth
@@ -47,7 +48,6 @@ Originally started as White Day Mod Tool, which itself was a restart of a prior 
   * Exportable PowerShell equivalents in `pc-hardening/` for applying the same tweaks without the app.
 
 # Planned features
-* Support PCK (RE1) and ADT (RE2 PC) in the Background/BSS viewer (formats from the same era).
 * Add support for Biohazard REmake/RE0 File Formats.
 * Live HUD feature for RE1-2-3
 * Support RE4, 5,6, etc...

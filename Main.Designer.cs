@@ -303,10 +303,11 @@ namespace Tool_Hazard
             // 
             // pCKPCToolStripMenuItem
             // 
-            pCKPCToolStripMenuItem.Enabled = false;
+            pCKPCToolStripMenuItem.Enabled = true;
             pCKPCToolStripMenuItem.Name = "pCKPCToolStripMenuItem";
             pCKPCToolStripMenuItem.Size = new Size(188, 26);
             pCKPCToolStripMenuItem.Text = "PCK (PC)";
+            pCKPCToolStripMenuItem.Click += pCKPCToolStripMenuItem_Click;
             // 
             // rDTToolStripMenuItem2
             // 
@@ -591,10 +592,11 @@ namespace Tool_Hazard
             // 
             // aDTPCToolStripMenuItem
             // 
-            aDTPCToolStripMenuItem.Enabled = false;
+            aDTPCToolStripMenuItem.Enabled = true;
             aDTPCToolStripMenuItem.Name = "aDTPCToolStripMenuItem";
             aDTPCToolStripMenuItem.Size = new Size(281, 26);
             aDTPCToolStripMenuItem.Text = "ADT (PC)";
+            aDTPCToolStripMenuItem.Click += aDTPCToolStripMenuItem_Click;
             // 
             // rDTToolStripMenuItem1
             // 

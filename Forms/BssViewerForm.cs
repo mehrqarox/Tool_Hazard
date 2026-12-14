@@ -1,4 +1,6 @@
 ﻿using System.Drawing.Imaging;
+using Tool_Hazard.Biohazard;
+using Tool_Hazard.Biohazard.BioRand;
 using Tool_Hazard.Biohazard.BSS;
 
 namespace Tool_Hazard.Forms
@@ -20,11 +22,15 @@ namespace Tool_Hazard.Forms
         private Bitmap? _currentBitmap = null; private int _bssType = 0;               // 1 = RE1, 2 = RE2/RE3
         private byte[][] _frames = Array.Empty<byte[]>();
         private int _currentFrame = 0;
+        private int _backgroundFormat = 0; // 0 = BSS chunks, 1 = RE1 PC PAK/PCK, 2 = RE2 PC ADT
+        private bool _decodedIsTim = false;
 
         //Helper Methods
 
         private void LoadBssContainer(byte[] allBytes, bool? forceType2 = null)
         {
+            _backgroundFormat = 0;
+            _decodedIsTim = false;
             _currentBssBytes = allBytes;
 
             _bssType = forceType2 == true ? 2 : DetectBssType(allBytes);
@@ -166,8 +172,12 @@ namespace Tool_Hazard.Forms
         {
             using var ofd = new OpenFileDialog
             {
-                Title = "Open BSS",
-                Filter = "BSS files (*.bss)|*.bss|All files (*.*)|*.*"
+                Title = "Open Background File",
+                Filter = "Background files (*.bss;*.pak;*.pck;*.adt)|*.bss;*.pak;*.pck;*.adt|" +
+                         "BSS files (*.bss)|*.bss|" +
+                         "RE1 PC PAK/PCK files (*.pak;*.pck)|*.pak;*.pck|" +
+                         "RE2 PC ADT files (*.adt)|*.adt|" +
+                         "All files (*.*)|*.*"
             };
 
             if (ofd.ShowDialog(this) != DialogResult.OK)
@@ -178,15 +188,118 @@ namespace Tool_Hazard.Forms
                 var bytes = File.ReadAllBytes(ofd.FileName);
                 _currentBssPath = ofd.FileName;
 
-                bool forceType2 = chkTreatAsType2.Checked; // if you have this checkbox
-                LoadBssContainer(bytes, forceType2 ? true : (bool?)null);
+                string ext = Path.GetExtension(ofd.FileName).ToLowerInvariant();
+                if (ext is ".pak" or ".pck")
+                {
+                    LoadPakBackground(bytes);
+                }
+                else if (ext == ".adt")
+                {
+                    LoadAdtBackground(bytes);
+                }
+                else
+                {
+                    bool forceType2 = chkTreatAsType2.Checked; // if you have this checkbox
+                    LoadBssContainer(bytes, forceType2 ? true : (bool?)null);
+                }
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, "Open BSS failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, ex.Message, "Open failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 SetStatus("Open failed.");
             }
 
+        }
+
+        // RE1 (PC) .PAK/.PCK: LZW-like bitstream holding one TIM background image.
+        private void LoadPakBackground(byte[] allBytes)
+        {
+            _backgroundFormat = 1;
+            _frames = Array.Empty<byte[]>();
+            _currentFrame = 0;
+            btnPrev.Enabled = false;
+            btnNext.Enabled = false;
+
+            byte[] timBytes = Re1PakCodec.Decode(allBytes);
+            _currentBssBytes = timBytes;
+            _decodedIsTim = true;
+
+            ShowTimImage(timBytes);
+            SetStatus($"Loaded PAK: {Path.GetFileName(_currentBssPath)} | TIM {_currentBitmap!.Width}x{_currentBitmap.Height}");
+        }
+
+        // RE2 (PC) .ADT: block-based adaptive Huffman stream; the result is a TIM
+        // image or a raw 320x256 16-bit buffer (320x240 visible).
+        private void LoadAdtBackground(byte[] allBytes)
+        {
+            _backgroundFormat = 2;
+            _frames = Array.Empty<byte[]>();
+            _currentFrame = 0;
+            btnPrev.Enabled = false;
+            btnNext.Enabled = false;
+
+            byte[] decoded = AdtCodec.Decode(allBytes);
+            _currentBssBytes = decoded;
+            _decodedIsTim = AdtCodec.IsTimImage(decoded);
+
+            if (_decodedIsTim)
+            {
+                ShowTimImage(decoded);
+                SetStatus($"Loaded ADT: {Path.GetFileName(_currentBssPath)} | TIM {_currentBitmap!.Width}x{_currentBitmap.Height}");
+            }
+            else if (decoded.Length == AdtCodec.RawBufferLength)
+            {
+                ShowRawAdtImage(decoded);
+                SetStatus($"Loaded ADT: {Path.GetFileName(_currentBssPath)} | raw {AdtCodec.RawImageWidth}x{AdtCodec.RawImageHeight}");
+            }
+            else
+            {
+                throw new InvalidDataException(
+                    $"ADT decoded to {decoded.Length} bytes; expected a TIM image or a raw {AdtCodec.RawImageWidth}x{AdtCodec.RawImageHeight} image.");
+            }
+        }
+
+        private void ShowTimImage(byte[] timBytes)
+        {
+            var tim = new TimFile(timBytes);
+            _currentBitmap?.Dispose();
+            _currentBitmap = tim.ToBitmap();
+            pictureBoxPreview.Image = _currentBitmap;
+        }
+
+        // Raw RE2 PC image: 320x240 visible pixels out of a 320x256 16-bit buffer.
+        private unsafe void ShowRawAdtImage(byte[] data)
+        {
+            int w = AdtCodec.RawImageWidth;
+            int h = AdtCodec.RawImageHeight;
+            byte[] rgb = AdtCodec.RawToRgb24(data);
+
+            var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            var bounds = new Rectangle(0, 0, w, h);
+            var bd = bmp.LockBits(bounds, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                for (int y = 0; y < h; y++)
+                {
+                    byte* row = (byte*)bd.Scan0 + y * bd.Stride;
+                    for (int x = 0; x < w; x++)
+                    {
+                        int s = (y * w + x) * 3;
+                        row[x * 4 + 0] = rgb[s + 2];
+                        row[x * 4 + 1] = rgb[s + 1];
+                        row[x * 4 + 2] = rgb[s + 0];
+                        row[x * 4 + 3] = 255;
+                    }
+                }
+            }
+            finally
+            {
+                bmp.UnlockBits(bd);
+            }
+
+            _currentBitmap?.Dispose();
+            _currentBitmap = bmp;
+            pictureBoxPreview.Image = _currentBitmap;
         }
 
         private void saveBSSAsToolStripMenuItem_Click(object sender, EventArgs e)
@@ -199,11 +312,15 @@ namespace Tool_Hazard.Forms
 
             using var sfd = new SaveFileDialog
             {
-                Title = "Save BSS As",
-                Filter = "BSS files (*.bss)|*.bss|All files (*.*)|*.*",
+                Title = _backgroundFormat == 0 ? "Save BSS As" : "Save Decoded Image As",
+                Filter = _backgroundFormat == 0
+                    ? "BSS files (*.bss)|*.bss|All files (*.*)|*.*"
+                    : "TIM image (*.tim)|*.tim|Raw binary (*.bin)|*.bin|All files (*.*)|*.*",
                 FileName = string.IsNullOrWhiteSpace(_currentBssPath)
                     ? "background.bss"
-                    : Path.GetFileName(_currentBssPath)
+                    : _backgroundFormat == 0
+                        ? Path.GetFileName(_currentBssPath)
+                        : Path.GetFileNameWithoutExtension(_currentBssPath) + (_decodedIsTim ? ".tim" : ".bin")
             };
 
             if (sfd.ShowDialog(this) != DialogResult.OK)

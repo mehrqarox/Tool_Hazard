@@ -2415,6 +2415,20 @@ namespace Tool_Hazard
             editor.Show(this);
         }
 
+        // RE1 (PC) PAK/PCK backgrounds open in the same viewer.
+        private void pCKPCToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            var editor = new BssViewerForm();
+            editor.Show(this);
+        }
+
+        // RE2 (PC) ADT backgrounds open in the same viewer.
+        private void aDTPCToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            var editor = new BssViewerForm();
+            editor.Show(this);
+        }
+
         private void bSSToolStripMenuItem1_Click(object sender, EventArgs e)
         {
             var editor = new BssViewerForm();
