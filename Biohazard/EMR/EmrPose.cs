@@ -111,11 +111,28 @@ namespace Tool_Hazard.Biohazard.Model
                 if (parents[i] < 0 || parents[i] >= count) CountDescendants(i);
             }
 
+            // Parts outside the skeleton (for example unbound mesh slots in a
+            // modded PLD) stay at the identity matrix. They are not part of the
+            // rig and must not influence the pose statistics or look like a
+            // central leaf (which would flip the inferred up direction).
+            var active = new bool[count];
+            int activeCount = 0;
+            for (int i = 0; i < count; i++)
+            {
+                active[i] = parents[i] >= 0 || children[i].Count > 0;
+                if (active[i]) activeCount++;
+            }
+            if (activeCount < 3) return world;
+
             float scale = 0;
             for (int i = 0; i < count; i++)
             {
+                if (!active[i]) continue;
                 for (int j = i + 1; j < count; j++)
+                {
+                    if (!active[j]) continue;
                     scale = Math.Max(scale, Vector3.Distance(positions[i], positions[j]));
+                }
             }
             if (scale <= 0) return world;
             float tolerance = Math.Max(0.25f, scale * 0.08f);
@@ -141,17 +158,17 @@ namespace Tool_Hazard.Biohazard.Model
             int left = -1, right = -1, lateralAxis = 0;
             float bestUpScore = float.MinValue;
             float bestParentDepth = float.MaxValue, bestSpan = -1, bestIndexRank = float.MinValue;
-            var sortedY = positions.Take(count).Select(p => p.Y).OrderBy(y => y).ToArray();
+            var sortedY = Enumerable.Range(0, count).Where(i => active[i]).Select(i => positions[i].Y).OrderBy(y => y).ToArray();
             float medianY = sortedY[sortedY.Length / 2];
             for (int axis = 0; axis < 2; axis++)
             {
-                var sortedLateral = positions.Take(count)
-                    .Select(p => axis == 0 ? p.X : p.Z).OrderBy(v => v).ToArray();
+                var sortedLateral = Enumerable.Range(0, count).Where(i => active[i])
+                    .Select(i => axis == 0 ? positions[i].X : positions[i].Z).OrderBy(v => v).ToArray();
                 float medianLateral = sortedLateral[sortedLateral.Length / 2];
                 float headY = medianY, bestCentral = float.MaxValue, bestExtreme = -1;
                 for (int i = 0; i < count; i++)
                 {
-                    if (children[i].Count != 0) continue;
+                    if (!active[i] || children[i].Count != 0) continue;
                     float lateral = (axis == 0 ? positions[i].X : positions[i].Z) - medianLateral;
                     float extreme = Math.Abs(positions[i].Y - medianY);
                     if (Math.Abs(lateral) < bestCentral - 1e-4f ||
@@ -173,7 +190,18 @@ namespace Tool_Hazard.Biohazard.Model
                             float ox = axis == 0 ? px.Z : px.X;
                             float oy = axis == 0 ? py.Z : py.X;
                             if (lx * ly >= 0) continue;
-                            if (Math.Abs(lx + ly) > tolerance ||
+                            // Mirror symmetry must hold relative to the limb's
+                            // own lateral offset. Comparing against the whole
+                            // skeleton scale lets a central joint near the
+                            // body axis (floating point noise) pair up with a
+                            // real limb root.
+                            float mirrorScale = Math.Max(Math.Abs(lx), Math.Abs(ly));
+                            float mirrorMin = Math.Min(Math.Abs(lx), Math.Abs(ly));
+                            if (mirrorScale < scale * 0.005f ||
+                                mirrorMin < mirrorScale * 0.25f) continue;
+                            float mirrorTolerance = Math.Max(0.25f, mirrorScale * 0.35f);
+                            if (Math.Abs(lx + ly) > mirrorTolerance ||
+                                Math.Abs(lx + ly) > tolerance ||
                                 Math.Abs(px.Y - py.Y) > tolerance ||
                                 Math.Abs(ox - oy) > tolerance) continue;
                             // Short two-joint limbs are common in Survivor NAB
