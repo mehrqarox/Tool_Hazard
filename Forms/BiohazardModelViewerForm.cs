@@ -2030,8 +2030,8 @@ public sealed class BiohazardModelViewerForm : Form
         {
             if (_tPose)
             {
-                _survivor.ApplyBindPose(_renderParts);
-                var bindPose = _survivor.GetBindGlobalPose();
+                var bindPose = _survivor.GetTPoseGlobal();
+                _survivor.ApplyGlobalPose(_renderParts, bindPose);
                 _viewport.SetSkeleton(
                     bindPose.Select(t => new Vector3(t.M41, t.M42, t.M43)).ToList(),
                     Enumerable.Range(0, bindPose.Length).Select(_survivor.GetParentIndex).ToList());
@@ -4538,7 +4538,9 @@ public sealed class BiohazardModelViewerForm : Form
     }
 
     private static Matrix4x4[] BuildPartTransforms(Emr? skeleton, int partCount, int keyFrameIndex, bool restPose = false) =>
-        EmrPose.BuildPartTransforms(skeleton, partCount, keyFrameIndex, restPose);
+        restPose
+            ? EmrPose.BuildTPoseTransforms(skeleton, partCount)
+            : EmrPose.BuildPartTransforms(skeleton, partCount, keyFrameIndex);
 
     private Matrix4x4 ApplyClassicBindPose(Matrix4x4 animatedWorld, int partIndex)
     {
@@ -6078,9 +6080,17 @@ public sealed class BiohazardModelViewerForm : Form
                 parts[i].ApplyTransform(global[_groups[i].NodeIndex]);
         }
 
-        public void ApplyBindPose(List<RenderPart> parts)
+        // Bind pose with the arms lifted to horizontal, for the T-pose view.
+        public Matrix4x4[] GetTPoseGlobal()
         {
             Matrix4x4[] global = GetBindGlobalPose();
+            var parents = new int[global.Length];
+            for (int i = 0; i < parents.Length; i++) parents[i] = _parentIndices[i];
+            return EmrPose.LiftArmsToT(global, parents);
+        }
+
+        public void ApplyGlobalPose(List<RenderPart> parts, Matrix4x4[] global)
+        {
             for (int i = 0; i < parts.Count && i < _groups.Length; i++)
                 parts[i].ApplyTransform(global[_groups[i].NodeIndex]);
         }
