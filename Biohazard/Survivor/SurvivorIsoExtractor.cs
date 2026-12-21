@@ -499,7 +499,7 @@ internal sealed class InstallShieldCabinet
             if (file.IsInvalid || string.IsNullOrWhiteSpace(file.Name))
                 continue;
 
-            string relativePath = BuildRelativePath(file.Directory, file.Name);
+            string relativePath = BuildInstallRelativePath(file);
             if (relativePath.Length == 0)
                 continue;
 
@@ -636,6 +636,37 @@ internal sealed class InstallShieldCabinet
             parts.Add(part);
         }
         return Path.Combine(parts.ToArray());
+    }
+
+    // Model directories that the installer places under Resource\.
+    private static readonly HashSet<string> ResourceDirectories = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "IO301_0", "IO301_1", "IO301_2", "ITEM_00", "OBJHMD", "VINC700"
+    };
+
+    /// <summary>
+    /// Mirrors the layout of the installed Chinese/Taiwanese PC release.
+    /// The cabinet splits the data over two volumes: volume 1 holds the setup
+    /// engine, the executable and the config files that stay in the install
+    /// root, while volume 2 holds the game assets, which the installer places
+    /// under Resource\ (their directory entries are empty).
+    /// </summary>
+    internal static string BuildInstallRelativePath(InstallShieldFile file)
+    {
+        string directory = file.Directory ?? string.Empty;
+
+        if (directory.Length == 0)
+        {
+            // Volume 2 is DATA2.CAB, the cabinet with the actual game assets.
+            if (file.Volume != 2)
+                return BuildRelativePath(string.Empty, file.Name);
+            if (string.Equals(file.Name, "GBIO_00.SAV", StringComparison.OrdinalIgnoreCase))
+                return BuildRelativePath("Save", file.Name);
+            return BuildRelativePath("Resource", file.Name);
+        }
+
+        string first = directory.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty;
+        return BuildRelativePath(file.Volume == 2 && ResourceDirectories.Contains(first) ? Path.Combine("Resource", directory) : directory, file.Name);
     }
 
     private static string MakeUniquePath(string path, HashSet<string> usedPaths)

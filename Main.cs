@@ -130,9 +130,10 @@ namespace Tool_Hazard
 
             // The PC release ships its game data in InstallShield cabinets on the
             // disc image. Extract them so the viewers above have files to open.
+            // The extractor is part of the Behind The Mask patch tools.
             var survivorDiscExtractorMenuItem = new ToolStripMenuItem("Extract Game Data from Disc Image (.BIN/.ISO)...");
             survivorDiscExtractorMenuItem.Click += SurvivorDiscExtractorMenuItem_Click;
-            rESURVVBIOGUNSURVToolStripMenuItem.DropDownItems.Add(survivorDiscExtractorMenuItem);
+            classicRebirthToolsToolStripMenuItem3.DropDownItems.Add(survivorDiscExtractorMenuItem);
 
             var tplExplorerMenuItem = new ToolStripMenuItem("TPL Explorer (UHD refs / GC-Wii)");
             tplExplorerMenuItem.Click += (_, _) => new TplExplorerForm().Show(this);
@@ -1595,7 +1596,7 @@ namespace Tool_Hazard
         {
             using var openDialog = new OpenFileDialog
             {
-                Title = "Open Biohazard Gun Survivor disc image",
+                Title = "Open Biohazard Gun Survivor disc image (Chinese/Taiwanese PC version only)",
                 Filter = "Disc images (*.bin;*.iso;*.img)|*.bin;*.iso;*.img|All files (*.*)|*.*",
                 CheckFileExists = true
             };
@@ -1604,7 +1605,7 @@ namespace Tool_Hazard
 
             using var folderDialog = new FolderBrowserDialog
             {
-                Description = "Choose where to extract the game data",
+                Description = "Choose where to extract the game data (installed-layout: Resource, PSX_DATA, FIXRES, nab, Save)",
                 UseDescriptionForTitle = true
             };
             if (folderDialog.ShowDialog(this) != DialogResult.OK)

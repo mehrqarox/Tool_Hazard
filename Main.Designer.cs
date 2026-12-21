@@ -1226,7 +1226,7 @@ namespace Tool_Hazard
             classicRebirthToolsToolStripMenuItem3.DropDownItems.AddRange(new ToolStripItem[] { menuInstallSurvivorCR });
             classicRebirthToolsToolStripMenuItem3.Name = "classicRebirthToolsToolStripMenuItem3";
             classicRebirthToolsToolStripMenuItem3.Size = new Size(188, 26);
-            classicRebirthToolsToolStripMenuItem3.Text = "Classic Rebirth";
+            classicRebirthToolsToolStripMenuItem3.Text = "Behind The Mask";
             // 
             // menuInstallSurvivorCR
             // 

@@ -1,23 +1,15 @@
-# Tool Hazard 1.0.2
+# Tool Hazard 1.0.3
 
-Feature release with PC-era background viewing and more Resident Evil Zero tooling.
-
-## New
-
-- **Background viewer: RE1 (PC) PAK/PCK and RE2 (PC) ADT** - the BSS viewer now opens RE1 PC `.pak/.pck` and RE2 PC `.adt` backgrounds (TIM or raw images) next to the existing BSS (PS1) chunks. The PCK (PC) and ADT (PC) menu entries are enabled.
-- **Resident Evil Zero MHP background extraction** - the RE0 (GC/Wii) menu exports the background frames stored in MHP files as JPEG, with decoded PNG copies.
-- **Classic Rebirth file editor About section** - the editor now credits Gemini's original C++ File Editor from the RE1 Mod SDK.
+Patch release for the Gun Survivor (Behind The Mask) disc extraction.
 
 ## Fixes
 
-- RE0 message and loctbl `.lz` files now decompress correctly (ALZ streams using the inverted control bit).
-- Ukrainian "Extract" label corrected.
-- The MHP extraction menu item is translated in all 16 supported languages.
+- **Gun Survivor disc extraction layout** - extracting the game data from the Chinese/Taiwanese PC disc image now reproduces the installed game layout: the game assets go under `Resource\`, the bundled save under `Save\`, and `PSX_DATA`, `FIXRES` and `nab` stay at the root, instead of dumping the `Resource` data into the root folder.
 
-## Under the hood
+## Changes
 
-- The source tree is organized by game and file format.
-- A CI workflow builds every push and pull request.
+- The disc extractor moved under the **Behind The Mask** submenu (the Gun Survivor Classic Rebirth submenu, renamed after the patch mod).
+- The extract dialog now states that it supports the Chinese/Taiwanese PC version only, for now.
 
 ## Requirements
 
