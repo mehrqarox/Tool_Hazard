@@ -281,53 +281,67 @@ public sealed class BiohazardModelViewerForm : Form
 
     private void OpenSurvivor(string path)
     {
-        SurvivorNab survivor = SurvivorNab.FromFile(path);
-        _viewport.ForwardYaw = MathF.PI;
-        _survivor = survivor;
-        _survivorHmd = null;
-        _model = null;
-        _path = path;
-        _texture = null;
-        _texturePath = "Embedded NAB texture";
-        SetPlaying(false);
-        _animations.Clear();
-        _animation.Items.Clear();
-        if (survivor.HasAnimations)
+        try
         {
-            for (int i = 0; i < survivor.SelectorCount; i++)
-                _animation.Items.Add($"Selector {i:X2} ({survivor.GetAnimationDuration(i)} frames)");
+            SurvivorNab survivor = SurvivorNab.FromFile(path);
+            _viewport.ForwardYaw = MathF.PI;
+            _survivor = survivor;
+            _survivorHmd = null;
+            _model = null;
+            _path = path;
+            _texture = null;
+            _texturePath = "Embedded NAB texture";
+            SetPlaying(false);
+            _animations.Clear();
+            _animation.Items.Clear();
+            if (survivor.HasAnimations)
+            {
+                for (int i = 0; i < survivor.SelectorCount; i++)
+                    _animation.Items.Add($"Selector {i:X2} ({survivor.GetAnimationDuration(i)} frames)");
+            }
+            _animation.Enabled = _playPause.Enabled = _timeline.Enabled = _animation.Items.Count != 0;
+            if (_animation.Items.Count != 0) _animation.SelectedIndex = 0;
+            else UpdateTimeline(0, 0);
+            _mesh.Items.Clear();
+            _mesh.Items.Add("Survivor PC mesh");
+            _mesh.SelectedIndex = 0;
+            LoadSurvivorMesh();
+            if (survivor.HasAnimations) ApplyCurrentPose();
+            Text = $"Tool Hazard Model Viewer - {Path.GetFileName(path)}";
         }
-        _animation.Enabled = _playPause.Enabled = _timeline.Enabled = _animation.Items.Count != 0;
-        if (_animation.Items.Count != 0) _animation.SelectedIndex = 0;
-        else UpdateTimeline(0, 0);
-        _mesh.Items.Clear();
-        _mesh.Items.Add("Survivor PC mesh");
-        _mesh.SelectedIndex = 0;
-        LoadSurvivorMesh();
-        if (survivor.HasAnimations) ApplyCurrentPose();
-        Text = $"Tool Hazard Model Viewer - {Path.GetFileName(path)}";
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Open failed:\n{ex.Message}", "Tool Hazard Model Viewer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private void OpenSurvivorHmd(string path)
     {
-        SurvivorHmd hmd = SurvivorHmd.FromFile(path);
-        _viewport.ForwardYaw = MathF.PI;
-        _survivorHmd = hmd;
-        _survivor = null;
-        _model = null;
-        _path = path;
-        _texture = null;
-        _texturePath = null;
-        SetPlaying(false);
-        _animations.Clear();
-        _animation.Items.Clear();
-        _animation.Enabled = _playPause.Enabled = _timeline.Enabled = false;
-        UpdateTimeline(0, 0);
-        _mesh.Items.Clear();
-        _mesh.Items.Add("HMD scene / actor data");
-        _mesh.SelectedIndex = 0;
-        LoadSurvivorHmd();
-        Text = $"Tool Hazard Model Viewer - {Path.GetFileName(path)}";
+        try
+        {
+            SurvivorHmd hmd = SurvivorHmd.FromFile(path);
+            _viewport.ForwardYaw = MathF.PI;
+            _survivorHmd = hmd;
+            _survivor = null;
+            _model = null;
+            _path = path;
+            _texture = null;
+            _texturePath = null;
+            SetPlaying(false);
+            _animations.Clear();
+            _animation.Items.Clear();
+            _animation.Enabled = _playPause.Enabled = _timeline.Enabled = false;
+            UpdateTimeline(0, 0);
+            _mesh.Items.Clear();
+            _mesh.Items.Add("HMD scene / actor data");
+            _mesh.SelectedIndex = 0;
+            LoadSurvivorHmd();
+            Text = $"Tool Hazard Model Viewer - {Path.GetFileName(path)}";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Open failed:\n{ex.Message}", "Tool Hazard Model Viewer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     // ---- RE4 integration ----
