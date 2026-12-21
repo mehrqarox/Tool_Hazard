@@ -1232,7 +1232,7 @@ namespace Tool_Hazard
             // 
             menuInstallSurvivorCR.Name = "menuInstallSurvivorCR";
             menuInstallSurvivorCR.Size = new Size(373, 26);
-            menuInstallSurvivorCR.Text = "Install/Update Gun Survivor Classic Rebirth";
+            menuInstallSurvivorCR.Text = "Install/Update Behind The Mask";
             menuInstallSurvivorCR.Click += menuInstallSurvivorCR_Click;
             // 
             // rECVBIOCV2000ToolStripMenuItem

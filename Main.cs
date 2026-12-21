@@ -901,13 +901,13 @@ namespace Tool_Hazard
             System.Media.SystemSounds.Exclamation.Play();
 
             DialogResult askSetup = MessageBox.Show(
-                "Gun Survivor Classic Rebirth is a fan patch for the PC version of " +
+                "Behind The Mask is a fan patch for the PC version of " +
                 "Resident Evil Survivor / Biohazard Gun Survivor.\n\n" +
                 "Tool Hazard will download the latest release from the " +
-                "mehrqarox/Gun-Survivor-Classic-Rebirth-Release GitHub repository and can " +
+                "mehrqarox/Resident-Evil-Gun-Survivor-BTM-Release GitHub repository and can " +
                 "also update an existing installation.\n\n" +
                 "Would you like to proceed?",
-                "Gun Survivor Classic Rebirth Installer",
+                "Behind The Mask Installer",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question);
 
@@ -935,7 +935,7 @@ namespace Tool_Hazard
                 return;
 
             bool installEnglishPackage = language == DialogResult.Yes;
-            UpdateRebirthStatus("Preparing Gun Survivor Classic Rebirth...");
+            UpdateRebirthStatus("Preparing Behind The Mask...");
 
             var rebirth = new RebirthManager(UpdateRebirthStatus);
             await rebirth.Install(
@@ -943,7 +943,7 @@ namespace Tool_Hazard
                 dlg.SelectedPath,
                 installEnglishPackage);
 
-            UpdateRebirthStatus("Gun Survivor Classic Rebirth operation finished.");
+            UpdateRebirthStatus("Behind The Mask operation finished.");
         }
 
         //Classic Rebirth Website launcher menu hook

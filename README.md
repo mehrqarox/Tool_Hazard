@@ -9,6 +9,7 @@ Originally started as White Day Mod Tool, which itself was a restart of a prior 
 * Biohazard/Resident Evil 1-2-3:
   * Unpack/Repack RDT files (BIO1 not tested).
   * Support for EMD/PLD viewing & editing for RE1,2,3
+  * T-pose view in the Model Viewer (View > T-pose) for RE1/2/3, Survivor and White Day models.
   * Support for Message (.MSG) file editing for RE1,2,3
   * Support for viewing PIX files and converting them to PNG and BMP and vice versa; supports both singular pix (like TITLE.PIX) and small icons pix sheets (like ITEM_ALL.PIX)
   * Background viewer for BSS (PS1), RE1 PC PAK/PCK and RE2 PC ADT images, with chunk navigation and PNG/BMP export.

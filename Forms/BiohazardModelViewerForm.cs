@@ -54,6 +54,7 @@ public sealed class BiohazardModelViewerForm : Form
     private List<RenderPart> _renderParts = new();
     private int _animationTime;
     private bool _updatingTimeline;
+    private bool _tPose;
 
     public BiohazardModelViewerForm(string? initialPath = null)
     {
@@ -91,6 +92,14 @@ public sealed class BiohazardModelViewerForm : Form
         bones.CheckedChanged += (_, _) => _viewport.ShowBones = bones.Checked;
         bones.ShortcutKeys = Keys.Control | Keys.B;
         view.DropDownItems.Add(bones);
+        var tPose = new ToolStripMenuItem("T-pose (ignore animation)") { CheckOnClick = true };
+        tPose.CheckedChanged += (_, _) =>
+        {
+            _tPose = tPose.Checked;
+            if (_petModel != null) LoadSelectedMesh();
+            else ApplyCurrentPose();
+        };
+        view.DropDownItems.Add(tPose);
         var meshMenu = new ToolStripMenuItem("Mesh");
         var exportMenu = new ToolStripMenuItem("Export");
         exportMenu.DropDownItems.AddRange(new ToolStripItem[] {
@@ -1047,7 +1056,7 @@ public sealed class BiohazardModelViewerForm : Form
             // the world bind pose by parent-chained bone matrices (all weights),
             // then negate Y because this viewport maps model +Y to screen +Y
             // (the figure would otherwise render upside-down).
-            var worldBones = _petModel!.ComputeWorldBoneMatrices();
+            var worldBones = _petModel!.ComputeWorldBoneMatrices(_tPose);
             var localVerts = new Vector3[mesh.Vertices.Count];
             for (int i = 0; i < mesh.Vertices.Count; i++)
             {
@@ -1203,7 +1212,7 @@ public sealed class BiohazardModelViewerForm : Form
         if (_petModel != null)
         {
             // Skeleton overlay: bind-pose joints (PET parts are Y-negated).
-            var worldBones = _petModel.ComputeWorldBoneMatrices();
+            var worldBones = _petModel.ComputeWorldBoneMatrices(_tPose);
             var joints = worldBones.Select(t => new Vector3(t.M41, -t.M42, t.M43)).ToList();
             var parents = _petModel.Bones.Select(b => b.Parent == 255 ? -1 : (int)b.Parent).ToList();
             _viewport.SetSkeleton(joints, parents);
@@ -2019,7 +2028,15 @@ public sealed class BiohazardModelViewerForm : Form
         int duration = CurrentAnimationDuration;
         if (_survivor != null)
         {
-            if (duration != 0)
+            if (_tPose)
+            {
+                _survivor.ApplyBindPose(_renderParts);
+                var bindPose = _survivor.GetBindGlobalPose();
+                _viewport.SetSkeleton(
+                    bindPose.Select(t => new Vector3(t.M41, t.M42, t.M43)).ToList(),
+                    Enumerable.Range(0, bindPose.Length).Select(_survivor.GetParentIndex).ToList());
+            }
+            else if (duration != 0)
             {
                 int sel = _animation.SelectedIndex;
                 int frame = Math.Clamp(_animationTime, 0, duration - 1);
@@ -2039,10 +2056,10 @@ public sealed class BiohazardModelViewerForm : Form
         int keyFrame = 0;
         if (CurrentAnimation is AnimationChoice choice && duration != 0)
             keyFrame = choice.Edd.GetFrameIndex(choice.AnimationIndex, Math.Clamp(_animationTime, 0, duration - 1));
-        Matrix4x4[] transforms = BuildPartTransforms(_skeleton, _renderParts.Count, keyFrame);
+        Matrix4x4[] transforms = BuildPartTransforms(_skeleton, _renderParts.Count, keyFrame, _tPose);
         for (int i = 0; i < _renderParts.Count; i++)
             _renderParts[i].ApplyTransform(ApplyClassicBindPose(transforms[i], i));
-        SetSkeletonFromWorld(_viewport, _skeleton, BuildPartTransforms(_skeleton, _skeleton.NumParts, keyFrame));
+        SetSkeletonFromWorld(_viewport, _skeleton, BuildPartTransforms(_skeleton, _skeleton.NumParts, keyFrame, _tPose));
         UpdateTimeline(_animationTime, duration);
         _viewport.Invalidate();
         _animationTimer.Interval = Math.Max(8, (int)Math.Round(33.333 * 100.0 / (double)_speed.Value));
@@ -4408,7 +4425,7 @@ public sealed class BiohazardModelViewerForm : Form
             int keyFrame = 0;
             if (CurrentAnimation is AnimationChoice choice && CurrentAnimationDuration != 0)
                 keyFrame = choice.Edd.GetFrameIndex(choice.AnimationIndex, _animationTime);
-            Matrix4x4[] partTransforms = BuildPartTransforms(skeleton, mesh.NumParts, keyFrame);
+            Matrix4x4[] partTransforms = BuildPartTransforms(skeleton, mesh.NumParts, keyFrame, _tPose);
             var parts = new List<RenderPart>();
             int triangles = 0;
             for (int i = 0; i < mesh.NumParts; i++)
@@ -4465,7 +4482,7 @@ public sealed class BiohazardModelViewerForm : Form
             _viewport.SetModel(parts, _texture == null ? null : new TimTexture(_texture));
             _renderParts = parts;
             if (skeleton != null)
-                SetSkeletonFromWorld(_viewport, skeleton, BuildPartTransforms(skeleton, skeleton.NumParts, keyFrame));
+                SetSkeletonFromWorld(_viewport, skeleton, BuildPartTransforms(skeleton, skeleton.NumParts, keyFrame, _tPose));
             else
                 _viewport.SetSkeleton(null, null);
             string texture = _texture == null ? "None" : $"{(_texturePath == "Embedded TIM" ? _texturePath : Path.GetFileName(_texturePath))} ({_texture.Width}x{_texture.Height})";
@@ -4520,43 +4537,8 @@ public sealed class BiohazardModelViewerForm : Form
         viewport.SetSkeleton(joints, new List<int>(parents));
     }
 
-    private static Matrix4x4[] BuildPartTransforms(Emr? skeleton, int partCount, int keyFrameIndex)
-    {
-        var result = Enumerable.Repeat(Matrix4x4.Identity, partCount).ToArray();
-        if (skeleton == null || skeleton.NumParts == 0) return result;
-
-        Emr.KeyFrame[] keyFrames = skeleton.KeyFrames;
-        bool hasPose = keyFrames.Length != 0;
-        int poseIndex = Math.Clamp(keyFrameIndex, 0, Math.Max(0, keyFrames.Length - 1));
-        var visited = new bool[Math.Min(partCount, skeleton.NumParts)];
-
-        void Visit(int partIndex, Matrix4x4 parent)
-        {
-            if ((uint)partIndex >= (uint)visited.Length || visited[partIndex]) return;
-            visited[partIndex] = true;
-
-            Emr.Vector offset = partIndex == 0 && hasPose
-                ? keyFrames[poseIndex].Offset
-                : skeleton.GetRelativePosition(partIndex);
-            Matrix4x4 local = Matrix4x4.Identity;
-            if (hasPose)
-            {
-                Emr.Vector angle = keyFrames[poseIndex].GetAngle(partIndex);
-                const float unit = MathF.PI * 2.0f / 4096.0f;
-                local = Matrix4x4.CreateRotationZ(angle.z * unit)
-                    * Matrix4x4.CreateRotationY(angle.y * unit)
-                    * Matrix4x4.CreateRotationX(angle.x * unit);
-            }
-            local *= Matrix4x4.CreateTranslation(offset.x, offset.y, offset.z);
-            result[partIndex] = local * parent;
-
-            foreach (byte child in skeleton.GetArmatureParts(partIndex))
-                Visit(child, result[partIndex]);
-        }
-
-        Visit(0, Matrix4x4.Identity);
-        return result;
-    }
+    private static Matrix4x4[] BuildPartTransforms(Emr? skeleton, int partCount, int keyFrameIndex, bool restPose = false) =>
+        EmrPose.BuildPartTransforms(skeleton, partCount, keyFrameIndex, restPose);
 
     private Matrix4x4 ApplyClassicBindPose(Matrix4x4 animatedWorld, int partIndex)
     {
@@ -6092,6 +6074,13 @@ public sealed class BiohazardModelViewerForm : Form
         {
             if (_animationBank == null) return;
             Matrix4x4[] global = GetGlobalPose(selector, frame);
+            for (int i = 0; i < parts.Count && i < _groups.Length; i++)
+                parts[i].ApplyTransform(global[_groups[i].NodeIndex]);
+        }
+
+        public void ApplyBindPose(List<RenderPart> parts)
+        {
+            Matrix4x4[] global = GetBindGlobalPose();
             for (int i = 0; i < parts.Count && i < _groups.Length; i++)
                 parts[i].ApplyTransform(global[_groups[i].NodeIndex]);
         }

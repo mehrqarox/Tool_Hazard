@@ -39,7 +39,7 @@ public class RebirthManager
         "https://classicrebirth.com/index.php/download/resident-evil-3-classic-rebirth/?wpdmdl=1327&refresh=691b622263d691763402274";
 
     private const string RE_SUR_RELEASE_API =
-        "https://api.github.com/repos/mehrqarox/Gun-Survivor-Classic-Rebirth-Release/releases/latest";
+        "https://api.github.com/repos/mehrqarox/Resident-Evil-Gun-Survivor-BTM-Release/releases/latest";
 
     // Classic Rebirth DLL
     private const string CR_DLL = "ddraw.dll";
@@ -107,7 +107,7 @@ public class RebirthManager
             return new DownloadInfo { Url = url };
         }
 
-        SetStatus("Checking the latest Gun Survivor Classic Rebirth release...");
+        SetStatus("Checking the latest Behind The Mask release...");
 
         using var response = await _http.GetAsync(RE_SUR_RELEASE_API);
         response.EnsureSuccessStatusCode();
@@ -147,7 +147,7 @@ public class RebirthManager
 
         if (string.IsNullOrEmpty(selected.Url))
             throw new InvalidDataException(
-                "The latest Gun Survivor Classic Rebirth release has no supported ZIP, 7z, or RAR asset.");
+                "The latest Behind The Mask release has no supported ZIP, 7z, or RAR asset.");
 
         return new DownloadInfo
         {

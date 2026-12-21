@@ -57,12 +57,20 @@ namespace Tool_Hazard.White_Day
         // turns it into its transpose, so Transpose() here restores the disk
         // layout. System.Numerics is row-vector, so the world pose for a bone is
         // local * parent chained up through the parents (parent 255 = root).
-        public List<Matrix4x4> ComputeWorldBoneMatrices()
+        public List<Matrix4x4> ComputeWorldBoneMatrices(bool restPose = false)
         {
             var world = new Matrix4x4[Bones.Count];
             for (int i = 0; i < Bones.Count; i++)
             {
                 Matrix4x4 local = Matrix4x4.Transpose(Bones[i].Matrix);
+                if (restPose)
+                {
+                    // Keep each bone's translation but drop its orientation so the
+                    // skeleton is shown in its neutral rest pose (the T-pose).
+                    local.M11 = 1; local.M12 = 0; local.M13 = 0;
+                    local.M21 = 0; local.M22 = 1; local.M23 = 0;
+                    local.M31 = 0; local.M32 = 0; local.M33 = 1;
+                }
                 int parent = Bones[i].Parent;
                 world[i] = parent < i ? Matrix4x4.Multiply(local, world[parent]) : local;
             }
