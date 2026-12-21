@@ -78,10 +78,10 @@ namespace Tool_Hazard.Biohazard.Model
 
         /// <summary>
         /// Lifts the arms of a world-space skeleton so both limb chains point
-        /// sideways, turning an A-pose into a T-pose. Y is assumed vertical;
-        /// the lateral axis is detected from the mirrored limb pair (classic
-        /// RE models mirror in Z, others in X). Skeletons without a mirrored
-        /// limb pair are returned unchanged.
+        /// sideways, turning an A-pose into a T-pose. The vertical direction
+        /// (Y up or down) and the lateral axis are detected from the skeleton
+        /// itself (classic RE models mirror in Z, Survivor NAB in X). Skeletons
+        /// without a mirrored limb pair are returned unchanged.
         /// </summary>
         public static Matrix4x4[] LiftArmsToT(Matrix4x4[] world, IReadOnlyList<int> parents)
         {
@@ -120,16 +120,45 @@ namespace Tool_Hazard.Biohazard.Model
             if (scale <= 0) return world;
             float tolerance = Math.Max(0.25f, scale * 0.08f);
 
-            // Choose the mirror pair that is most likely the arms. Span alone
-            // picked the legs on some models (a splits pose) and height fails
-            // because Y may point up or down depending on the game. Part lists
-            // conventionally number the torso and arms before the legs, so the
-            // pair with the lowest indices wins, with span as the tie-break.
-            // The mirror axis is the lateral axis.
+            var depth = new int[count];
+            for (int i = 0; i < count; i++)
+            {
+                int d = 0, current = parents[i];
+                while (current >= 0 && current < count && current != i && d < count)
+                {
+                    d++;
+                    current = parents[current];
+                }
+                depth[i] = d;
+            }
+
+            // Choose the mirror pair that is most likely the arms. Height
+            // direction is inferred from the skeleton itself: find the leaf
+            // closest to the body's central lateral plane (the head) and treat
+            // the side it extends from the rest of the skeleton as "up". Arms
+            // attach higher on the torso than the legs. Ties fall back to the
+            // parent nearer the root, then span and finally part index.
             int left = -1, right = -1, lateralAxis = 0;
-            float bestRank = float.MinValue, bestSpan = -1;
+            float bestUpScore = float.MinValue;
+            float bestParentDepth = float.MaxValue, bestSpan = -1, bestIndexRank = float.MinValue;
+            var sortedY = positions.Take(count).Select(p => p.Y).OrderBy(y => y).ToArray();
+            float medianY = sortedY[sortedY.Length / 2];
             for (int axis = 0; axis < 2; axis++)
             {
+                var sortedLateral = positions.Take(count)
+                    .Select(p => axis == 0 ? p.X : p.Z).OrderBy(v => v).ToArray();
+                float medianLateral = sortedLateral[sortedLateral.Length / 2];
+                float headY = medianY, bestCentral = float.MaxValue, bestExtreme = -1;
+                for (int i = 0; i < count; i++)
+                {
+                    if (children[i].Count != 0) continue;
+                    float lateral = (axis == 0 ? positions[i].X : positions[i].Z) - medianLateral;
+                    float extreme = Math.Abs(positions[i].Y - medianY);
+                    if (Math.Abs(lateral) < bestCentral - 1e-4f ||
+                        (Math.Abs(Math.Abs(lateral) - bestCentral) <= 1e-4f && extreme > bestExtreme))
+                    { bestCentral = Math.Abs(lateral); bestExtreme = extreme; headY = positions[i].Y; }
+                }
+                float upSign = headY < medianY ? -1f : 1f;
                 for (int parent = 0; parent < count; parent++)
                 {
                     List<int> siblings = children[parent];
@@ -138,21 +167,35 @@ namespace Tool_Hazard.Biohazard.Model
                         for (int b = a + 1; b < siblings.Count; b++)
                         {
                             int x = siblings[a], y = siblings[b];
-                            Vector3 px = positions[x], py = positions[y];
-                            float lx = axis == 0 ? px.X : px.Z;
-                            float ly = axis == 0 ? py.X : py.Z;
+                            Vector3 px = positions[x], py = positions[y], pp = positions[parent];
+                            float lx = (axis == 0 ? px.X : px.Z) - (axis == 0 ? pp.X : pp.Z);
+                            float ly = (axis == 0 ? py.X : py.Z) - (axis == 0 ? pp.X : pp.Z);
                             float ox = axis == 0 ? px.Z : px.X;
                             float oy = axis == 0 ? py.Z : py.X;
                             if (lx * ly >= 0) continue;
                             if (Math.Abs(lx + ly) > tolerance ||
                                 Math.Abs(px.Y - py.Y) > tolerance ||
                                 Math.Abs(ox - oy) > tolerance) continue;
-                            if (descendants[x] < 2 || descendants[y] < 2) continue;
+                            // Short two-joint limbs are common in Survivor NAB
+                            // enemy skeletons, so a single descendant is enough
+                            // to qualify a mirrored pair as limbs.
+                            if (descendants[x] < 1 || descendants[y] < 1) continue;
                             float span = Math.Min(SubtreeSpan(x), SubtreeSpan(y));
-                            float rank = -(x + y);
-                            if (rank > bestRank + 1e-4f ||
-                                (Math.Abs(rank - bestRank) <= 1e-4f && span > bestSpan))
-                            { bestRank = rank; bestSpan = span; left = x; right = y; lateralAxis = axis; }
+                            float parentDepth = depth[parent];
+                            float indexRank = -(x + y);
+                            float upScore = upSign * ((px.Y + py.Y) * 0.5f - medianY);
+                            bool better = upScore > bestUpScore + 1e-4f ||
+                                (Math.Abs(upScore - bestUpScore) <= 1e-4f &&
+                                 (parentDepth < bestParentDepth - 1e-4f ||
+                                  (Math.Abs(parentDepth - bestParentDepth) <= 1e-4f &&
+                                   (span > bestSpan + 1e-4f ||
+                                    (Math.Abs(span - bestSpan) <= 1e-4f && indexRank > bestIndexRank)))));
+                            if (better)
+                            {
+                                bestUpScore = upScore; bestParentDepth = parentDepth;
+                                bestSpan = span; bestIndexRank = indexRank;
+                                left = x; right = y; lateralAxis = axis;
+                            }
                         }
                     }
                 }
