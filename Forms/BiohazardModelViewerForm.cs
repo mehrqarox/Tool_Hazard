@@ -2048,6 +2048,7 @@ public sealed class BiohazardModelViewerForm : Form
             }
             _viewport.RefitModel();
             UpdateTimeline(_animationTime, duration);
+            if (_tPose) _frameLabel.Text = "T-pose";
             _viewport.Invalidate();
             _animationTimer.Interval = Math.Max(8, (int)Math.Round(33.333 * 100.0 / (double)_speed.Value));
             return;
@@ -2061,6 +2062,7 @@ public sealed class BiohazardModelViewerForm : Form
             _renderParts[i].ApplyTransform(ApplyClassicBindPose(transforms[i], i));
         SetSkeletonFromWorld(_viewport, _skeleton, BuildPartTransforms(_skeleton, _skeleton.NumParts, keyFrame, _tPose));
         UpdateTimeline(_animationTime, duration);
+        if (_tPose) _frameLabel.Text = "T-pose";
         _viewport.Invalidate();
         _animationTimer.Interval = Math.Max(8, (int)Math.Round(33.333 * 100.0 / (double)_speed.Value));
     }

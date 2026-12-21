@@ -120,10 +120,14 @@ namespace Tool_Hazard.Biohazard.Model
             if (scale <= 0) return world;
             float tolerance = Math.Max(0.25f, scale * 0.08f);
 
-            // Longest mirrored sibling pair = the arms (legs are shorter and
-            // the spine has no pair). The mirror axis is the lateral axis.
+            // Choose the mirror pair that is most likely the arms. Span alone
+            // picked the legs on some models (a splits pose) and height fails
+            // because Y may point up or down depending on the game. Part lists
+            // conventionally number the torso and arms before the legs, so the
+            // pair with the lowest indices wins, with span as the tie-break.
+            // The mirror axis is the lateral axis.
             int left = -1, right = -1, lateralAxis = 0;
-            float bestSpan = -1;
+            float bestRank = float.MinValue, bestSpan = -1;
             for (int axis = 0; axis < 2; axis++)
             {
                 for (int parent = 0; parent < count; parent++)
@@ -145,7 +149,10 @@ namespace Tool_Hazard.Biohazard.Model
                                 Math.Abs(ox - oy) > tolerance) continue;
                             if (descendants[x] < 2 || descendants[y] < 2) continue;
                             float span = Math.Min(SubtreeSpan(x), SubtreeSpan(y));
-                            if (span > bestSpan) { bestSpan = span; left = x; right = y; lateralAxis = axis; }
+                            float rank = -(x + y);
+                            if (rank > bestRank + 1e-4f ||
+                                (Math.Abs(rank - bestRank) <= 1e-4f && span > bestSpan))
+                            { bestRank = rank; bestSpan = span; left = x; right = y; lateralAxis = axis; }
                         }
                     }
                 }
