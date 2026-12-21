@@ -83,7 +83,7 @@ namespace Tool_Hazard.Biohazard.Model
         /// itself (classic RE models mirror in Z, Survivor NAB in X). Skeletons
         /// without a mirrored limb pair are returned unchanged.
         /// </summary>
-        public static Matrix4x4[] LiftArmsToT(Matrix4x4[] world, IReadOnlyList<int> parents)
+        public static Matrix4x4[] LiftArmsToT(Matrix4x4[] world, IReadOnlyList<int> parents, bool straightenBody = false)
         {
             int count = Math.Min(world.Length, parents.Count);
             if (count < 3) return world;
@@ -155,6 +155,8 @@ namespace Tool_Hazard.Biohazard.Model
             // the side it extends from the rest of the skeleton as "up". Arms
             // attach higher on the torso than the legs. Ties fall back to the
             // parent nearer the root, then span and finally part index.
+            if (straightenBody) StraightenBody();
+
             int left = -1, right = -1, lateralAxis = 0;
             float bestUpScore = float.MinValue;
             float bestParentDepth = float.MaxValue, bestSpan = -1, bestIndexRank = float.MinValue;
@@ -268,6 +270,18 @@ namespace Tool_Hazard.Biohazard.Model
                 }
                 if (chain.Count < 2) return;
 
+                if (straightenBody)
+                {
+                    // Survivor NAB bones keep the mesh in bone space and run
+                    // along local +Y (including bent wrists/hands in the bind
+                    // pose). Align every node's local +Y, terminal included,
+                    // to the lateral target so the rendered limbs are straight
+                    // and lie flat in the T-pose.
+                    Vector3 target = axis == 0 ? new Vector3(side, 0, 0) : new Vector3(0, 0, side);
+                    foreach (int node in chain) AlignAxis(node, Vector3.UnitY, target);
+                    return;
+                }
+
                 // Rotate every chain joint so each limb segment lies flat.
                 for (int i = 0; i < chain.Count - 1; i++)
                 {
@@ -290,6 +304,136 @@ namespace Tool_Hazard.Biohazard.Model
                 world[node] *= rotation;
                 positions[node] = world[node].Translation;
                 foreach (int child in children[node]) RotateSubtree(child, rotation);
+            }
+
+            void StraightenBody()
+            {
+                // Survivor NAB bind poses are hunched/walking stances rather
+                // than an A-pose. Before lifting the arms, orient the spine
+                // chain upright and both leg chains straight down along the
+                // inferred vertical axis.
+                var activeSortedY = Enumerable.Range(0, count).Where(i => active[i])
+                    .Select(i => positions[i].Y).OrderBy(y => y).ToArray();
+                float verticalMedian = activeSortedY[activeSortedY.Length / 2];
+                var activeSortedX = Enumerable.Range(0, count).Where(i => active[i])
+                    .Select(i => positions[i].X).OrderBy(x => x).ToArray();
+                float lateralMedian = activeSortedX[activeSortedX.Length / 2];
+                int headLeaf = -1;
+                float bestLateral = float.MaxValue, bestExtreme = -1;
+                for (int i = 0; i < count; i++)
+                {
+                    if (!active[i] || children[i].Count != 0) continue;
+                    float lateral = Math.Abs(positions[i].X - lateralMedian);
+                    float extreme = Math.Abs(positions[i].Y - verticalMedian);
+                    if (lateral < bestLateral - 1e-4f ||
+                        (Math.Abs(lateral - bestLateral) <= 1e-4f && extreme > bestExtreme))
+                    { bestLateral = lateral; bestExtreme = extreme; headLeaf = i; }
+                }
+                if (headLeaf < 0) return;
+                float up = positions[headLeaf].Y < verticalMedian ? -1f : 1f;
+
+                // The lowest mirrored sibling pair with descendants is the
+                // legs; the highest is the arms handled below.
+                int legLeft = -1, legRight = -1;
+                float legScore = float.MaxValue, legSpan = -1;
+                for (int parent = 0; parent < count; parent++)
+                {
+                    List<int> siblings = children[parent];
+                    for (int a = 0; a < siblings.Count; a++)
+                    {
+                        for (int b = a + 1; b < siblings.Count; b++)
+                        {
+                            int x = siblings[a], y = siblings[b];
+                            Vector3 px = positions[x], py = positions[y], pp = positions[parent];
+                            float lx = px.X - pp.X, ly = py.X - pp.X;
+                            if (lx * ly >= 0) continue;
+                            float mirrorScale = Math.Max(Math.Abs(lx), Math.Abs(ly));
+                            float mirrorMin = Math.Min(Math.Abs(lx), Math.Abs(ly));
+                            if (mirrorScale < scale * 0.005f || mirrorMin < mirrorScale * 0.25f) continue;
+                            float mirrorTolerance = Math.Max(0.25f, mirrorScale * 0.35f);
+                            if (Math.Abs(lx + ly) > mirrorTolerance || Math.Abs(lx + ly) > tolerance ||
+                                Math.Abs(px.Y - py.Y) > tolerance || Math.Abs(px.Z - py.Z) > tolerance) continue;
+                            if (descendants[x] < 1 || descendants[y] < 1) continue;
+                            float span = Math.Min(SubtreeSpan(x), SubtreeSpan(y));
+                            float score = up * ((px.Y + py.Y) * 0.5f - verticalMedian);
+                            if (score < legScore - 1e-4f ||
+                                (Math.Abs(score - legScore) <= 1e-4f && span > legSpan + 1e-4f))
+                            { legScore = score; legSpan = span; legLeft = x; legRight = y; }
+                        }
+                    }
+                }
+
+                // Torso/spine chain from the shared waist ancestor to the head.
+                if (legLeft >= 0)
+                {
+                    var headAncestors = new HashSet<int>();
+                    for (int n = headLeaf; n >= 0 && n < count; n = parents[n])
+                    {
+                        headAncestors.Add(n);
+                        if (parents[n] == n) break;
+                    }
+                    int waist = -1;
+                    for (int n = legLeft; n >= 0 && n < count; n = parents[n])
+                    {
+                        if (headAncestors.Contains(n)) { waist = n; break; }
+                        if (parents[n] == n) break;
+                    }
+                    if (waist >= 0)
+                    {
+                        var spine = new List<int>();
+                        for (int n = headLeaf; n >= 0 && n < count; n = parents[n])
+                        {
+                            spine.Add(n);
+                            if (n == waist) break;
+                        }
+                        spine.Reverse();
+                        Vector3 upAxis = new Vector3(0, up, 0);
+                        foreach (int node in spine)
+                            AlignAxis(node, new Vector3(0, -1, 0), upAxis);
+                    }
+                    Vector3 downAxis = new Vector3(0, -up, 0);
+                    AlignLeg(legLeft, downAxis);
+                    AlignLeg(legRight, downAxis);
+                }
+
+                void AlignLeg(int root, Vector3 downAxis)
+                {
+                    int node = root;
+                    while (node >= 0 && node < count)
+                    {
+                        AlignAxis(node, new Vector3(0, 1, 0), downAxis);
+                        int next = -1, best = -1;
+                        foreach (int child in children[node])
+                            if (descendants[child] > best) { best = descendants[child]; next = child; }
+                        node = next;
+                    }
+                }
+
+            }
+
+            void AlignAxis(int node, Vector3 localAxis, Vector3 target)
+            {
+                Vector3 current = Vector3.TransformNormal(localAxis, world[node]);
+                if (current.LengthSquared() < 1e-8f) return;
+                current = Vector3.Normalize(current);
+                float dot = Math.Clamp(Vector3.Dot(current, target), -1f, 1f);
+                if (dot > 0.999999f) return;
+                Vector3 axis = Vector3.Cross(current, target);
+                Matrix4x4 rotation;
+                if (axis.LengthSquared() < 1e-8f)
+                {
+                    // Opposite directions: pick any perpendicular axis.
+                    Vector3 fallback = Math.Abs(target.Y) < 0.9f ? Vector3.UnitY : Vector3.UnitX;
+                    axis = Vector3.Cross(current, fallback);
+                    rotation = Matrix4x4.CreateFromAxisAngle(Vector3.Normalize(axis), MathF.PI);
+                }
+                else
+                {
+                    rotation = Matrix4x4.CreateFromAxisAngle(Vector3.Normalize(axis), MathF.Acos(dot));
+                }
+                Vector3 pivot = positions[node];
+                Matrix4x4 aroundPivot = Matrix4x4.CreateTranslation(-pivot) * rotation * Matrix4x4.CreateTranslation(pivot);
+                RotateSubtree(node, aroundPivot);
             }
         }
 

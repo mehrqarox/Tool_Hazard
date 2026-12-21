@@ -50,6 +50,7 @@ public sealed class BiohazardModelViewerForm : Form
     private IEdd? _edd;
     private Emr? _skeleton;
     private Re3VertexBindData? _re3VertexBind;
+    private bool[]? _re3ModelSpaceParts;
     private readonly List<AnimationChoice> _animations = new();
     private List<RenderPart> _renderParts = new();
     private int _animationTime;
@@ -1954,6 +1955,7 @@ public sealed class BiohazardModelViewerForm : Form
         _edd = null;
         _skeleton = TryGetSkeleton(model);
         _re3VertexBind = null;
+        _re3ModelSpaceParts = null;
         if (model.Version == Tool_Hazard.Biohazard.BioVersion.Biohazard3 && _skeleton != null &&
             CountChunksOfKind(model, ModelFile.ChunkKind.Morph) != 0)
         {
@@ -4438,6 +4440,7 @@ public sealed class BiohazardModelViewerForm : Form
             var converter = new MeshConverter();
             var mesh = (Md1)converter.ConvertMesh(source, Tool_Hazard.Biohazard.BioVersion.Biohazard2, remap: false);
             Emr? skeleton = _skeleton ?? TryGetSkeleton(_model);
+            _re3ModelSpaceParts = BuildRe3ModelSpaceParts(skeleton, mesh);
             int keyFrame = 0;
             if (CurrentAnimation is AnimationChoice choice && CurrentAnimationDuration != 0)
                 keyFrame = choice.Edd.GetFrameIndex(choice.AnimationIndex, _animationTime);
@@ -4558,9 +4561,55 @@ public sealed class BiohazardModelViewerForm : Form
             ? EmrPose.BuildTPoseTransforms(skeleton, partCount)
             : EmrPose.BuildPartTransforms(skeleton, partCount, keyFrameIndex);
 
+    private bool[] BuildRe3ModelSpaceParts(Emr? skeleton, Md1 mesh)
+    {
+        var modelSpace = new bool[mesh.NumParts];
+        if (_re3VertexBind == null || skeleton == null || skeleton.NumParts == 0) return modelSpace;
+
+        Matrix4x4[] rest = EmrPose.BuildPartTransforms(skeleton, skeleton.NumParts, 0, restPose: true);
+        if (rest.Length == 0) return modelSpace;
+        Vector3 root = rest[0].Translation;
+        int bound = Math.Min(mesh.NumParts, rest.Length);
+        for (int i = 0; i < bound; i++)
+        {
+            Md1.ObjectDescriptor tri = mesh.Objects[i * 2];
+            ReadOnlySpan<Md1.Vector> raw = mesh.GetPositionData(tri);
+            if (raw.Length == 0) continue;
+            Vector3 min = new(float.MaxValue), max = new(float.MinValue);
+            foreach (Md1.Vector v in raw)
+            {
+                Vector3 p = new Vector3(v.x, v.y, v.z);
+                min = Vector3.Min(min, p);
+                max = Vector3.Max(max, p);
+            }
+            Vector3 joint = rest[i].Translation - root;
+            float jointDistance = BoundsDistance(joint, min, max);
+            float originDistance = BoundsDistance(Vector3.Zero, min, max);
+            float margin = Math.Max(1f, (max - min).Length() * 0.05f);
+            // Most RE3 parts store bind-pose vertices in root-relative model
+            // space and need the inverse-bind translation before the animated
+            // matrix. A few (hands and hit markers) are already joint-local;
+            // shifting those by the inverse bind detaches them when rotated.
+            modelSpace[i] = jointDistance <= originDistance + margin;
+        }
+        return modelSpace;
+    }
+
+    private static float BoundsDistance(Vector3 point, Vector3 min, Vector3 max)
+    {
+        var d = new Vector3(
+            point.X < min.X ? min.X - point.X : point.X > max.X ? point.X - max.X : 0,
+            point.Y < min.Y ? min.Y - point.Y : point.Y > max.Y ? point.Y - max.Y : 0,
+            point.Z < min.Z ? min.Z - point.Z : point.Z > max.Z ? point.Z - max.Z : 0);
+        return d.Length();
+    }
+
     private Matrix4x4 ApplyClassicBindPose(Matrix4x4 animatedWorld, int partIndex)
     {
-        if (_re3VertexBind == null || (uint)partIndex >= (uint)_re3VertexBind.BindPose.Length)
+        if (_re3VertexBind == null || _re3ModelSpaceParts == null ||
+            (uint)partIndex >= (uint)_re3VertexBind.BindPose.Length ||
+            (uint)partIndex >= (uint)_re3ModelSpaceParts.Length ||
+            !_re3ModelSpaceParts[partIndex])
             return animatedWorld;
 
         Emr.Vector inverseBind = _re3VertexBind.BindPose[partIndex];
@@ -6102,7 +6151,7 @@ public sealed class BiohazardModelViewerForm : Form
             Matrix4x4[] global = GetBindGlobalPose();
             var parents = new int[global.Length];
             for (int i = 0; i < parents.Length; i++) parents[i] = _parentIndices[i];
-            return EmrPose.LiftArmsToT(global, parents);
+            return EmrPose.LiftArmsToT(global, parents, straightenBody: true);
         }
 
         public void ApplyGlobalPose(List<RenderPart> parts, Matrix4x4[] global)
