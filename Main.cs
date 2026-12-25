@@ -66,6 +66,7 @@ namespace Tool_Hazard
                                 "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             InitializeComponent();
+            InitializeSnow();
             UpdateStatus("Ready");
 
             // Remove tooltips from main game menus and show a scrolling description instead.

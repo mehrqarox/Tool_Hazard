@@ -12,7 +12,7 @@ using Tool_Hazard.White_Day;
 
 namespace Tool_Hazard.Forms;
 
-public sealed class BiohazardModelViewerForm : Form
+public sealed partial class BiohazardModelViewerForm : Form
 {
     private readonly ModelViewport _viewport = new() { Dock = DockStyle.Fill };
     private readonly ComboBox _mesh = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
@@ -93,6 +93,9 @@ public sealed class BiohazardModelViewerForm : Form
         bones.CheckedChanged += (_, _) => _viewport.ShowBones = bones.Checked;
         bones.ShortcutKeys = Keys.Control | Keys.B;
         view.DropDownItems.Add(bones);
+        var blenderLive = new ToolStripMenuItem("Blender live link (localhost:47821)...") { Enabled = true };
+        blenderLive.Click += (_, _) => ToggleBlenderLiveLink();
+        view.DropDownItems.Add(blenderLive);
         var tPose = new ToolStripMenuItem("T-pose (ignore animation)") { CheckOnClick = true };
         tPose.CheckedChanged += (_, _) =>
         {
@@ -107,6 +110,8 @@ public sealed class BiohazardModelViewerForm : Form
             new ToolStripMenuItem("Whole mesh (OBJ, native vertex order)...", null, (_, _) => ExportMesh(false, false)),
             new ToolStripMenuItem("Selected part (OBJ, native vertex order)...", null, (_, _) => ExportMesh(true, false)),
             new ToolStripSeparator(),
+            new ToolStripMenuItem("Whole humanoid mesh (T-pose OBJ + MTL)...", null, (_, _) => ExportHumanoidTPoseObj()),
+            new ToolStripSeparator(),
             new ToolStripMenuItem("Whole mesh (native)...", null, (_, _) => ExportMesh(false, true)),
             new ToolStripMenuItem("Selected part (native)...", null, (_, _) => ExportMesh(true, true))
         });
@@ -114,6 +119,8 @@ public sealed class BiohazardModelViewerForm : Form
         importMenu.DropDownItems.AddRange(new ToolStripItem[] {
             new ToolStripMenuItem("Whole mesh from OBJ...", null, (_, _) => ReplaceMesh(false, false)),
             new ToolStripMenuItem("Selected part from OBJ...", null, (_, _) => ReplaceMesh(true, false)),
+            new ToolStripSeparator(),
+            new ToolStripMenuItem("Whole humanoid mesh from T-pose OBJ...", null, (_, _) => ImportHumanoidTPoseObj()),
             new ToolStripSeparator(),
             new ToolStripMenuItem("Whole mesh positions only (morph-safe OBJ)...", null, (_, _) => ReplaceMorphSafeMesh(false)),
             new ToolStripMenuItem("Selected part positions only (morph-safe OBJ)...", null, (_, _) => ReplaceMorphSafeMesh(true)),
@@ -131,7 +138,10 @@ public sealed class BiohazardModelViewerForm : Form
             new ToolStripMenuItem("Adjust selected part UVs...", null, (_, _) => AdjustPartUvs()),
             new ToolStripMenuItem("Weld vertices by distance + recalculate normals (outside)...", null, (_, _) => WeldSurvivorNormals()) });
         var textureMenu = new ToolStripMenuItem("Texture");
+        var materialMenu = new ToolStripMenuItem("NAB material maps");
+        textureMenu.DropDownOpening += (_, _) => PopulateMaterialMenu(materialMenu);
         textureMenu.DropDownItems.AddRange(new ToolStripItem[] {
+            materialMenu,
             new ToolStripMenuItem("Load texture...", null, (_, _) => PromptTexture()),
             new ToolStripMenuItem("Clear texture", null, (_, _) => { _texture = null; _texturePath = null; LoadSelectedMesh(); }),
             new ToolStripSeparator(),
@@ -176,6 +186,9 @@ public sealed class BiohazardModelViewerForm : Form
         {
             _viewport.SetPartVisible(e.Index, e.NewValue == CheckState.Checked);
         }));
+        _viewport.CanEdit = () => _survivor != null || _survivorHmd != null || _model != null;
+        _viewport.Pause = () => SetPlaying(false);
+        _viewport.Commit = CommitPart;
         _parts.SelectedIndexChanged += (_, _) =>
         {
             _viewport.SelectPart(_parts.SelectedIndex);
@@ -2174,6 +2187,7 @@ public sealed class BiohazardModelViewerForm : Form
 
     private Bitmap? CreateTextureBitmap()
     {
+        if (_survivor?.Materials() is { } maps) return maps.Read("BASE");
         IViewerTexture? texture = CurrentTexture;
         if (texture == null) return null;
         if (_survivor == null && _texture != null && _texture.HasCluts)
@@ -3074,6 +3088,337 @@ public sealed class BiohazardModelViewerForm : Form
         IModelMeshBuilder builder = source.ToBuilder();
         for (int i = builder.Count - 1; i >= 0; i--) if (i != selected) builder.RemoveAt(i);
         return builder.ToMesh();
+    }
+
+    private bool IsHumanoidTPoseModel()
+    {
+        if (_survivor != null) return _renderParts.Count > 0;
+        if (_model == null || _mesh.SelectedIndex < 0 || _skeleton == null) return false;
+        return _skeleton.NumParts >= 3 && _renderParts.Count >= 3;
+    }
+
+    private void ExportHumanoidTPoseObj()
+    {
+        if (!IsHumanoidTPoseModel())
+        {
+            MessageBox.Show(this, "T-pose OBJ export is available for humanoid classic-RE and Survivor NAB meshes.",
+                "Tool Hazard Model Viewer", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        using var dialog = new SaveFileDialog
+        {
+            Title = "Export whole humanoid mesh in T-pose",
+            FileName = $"{Path.GetFileNameWithoutExtension(_path)}_tpose.obj",
+            Filter = "Wavefront OBJ with MTL (*.obj)|*.obj"
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            ApplyHumanoidTPoseTransforms();
+            ExportTPoseObjAndMtl(dialog.FileName);
+            MessageBox.Show(this, "T-pose OBJ and MTL exported. The OBJ contains the exact world-space T-pose geometry shown in the viewer.",
+                "T-pose export", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"T-pose OBJ export failed:\n{ex.Message}",
+                "Tool Hazard Model Viewer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void ImportHumanoidTPoseObj()
+    {
+        if (!IsHumanoidTPoseModel())
+        {
+            MessageBox.Show(this, "T-pose OBJ import is available for humanoid classic-RE and Survivor NAB meshes.",
+                "Tool Hazard Model Viewer", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Import whole humanoid mesh edited in T-pose",
+            Filter = "Wavefront OBJ (*.obj)|*.obj|All files (*.*)|*.*"
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            ImportTPoseObjAndRestore(dialog.FileName);
+            LoadSelectedMesh();
+            ApplyCurrentPose();
+            MessageBox.Show(this, "T-pose OBJ imported and converted back to native group/bone coordinates.",
+                "T-pose import", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"T-pose OBJ import failed:\n{ex.Message}",
+                "Tool Hazard Model Viewer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void ApplyHumanoidTPoseTransforms()
+    {
+        if (_survivor != null)
+        {
+            var pose = _survivor.GetTPoseGlobal();
+            _survivor.ApplyGlobalPose(_renderParts, pose);
+            return;
+        }
+        if (_skeleton == null) throw new InvalidDataException("The selected mesh has no humanoid skeleton.");
+        int count = Math.Min(_renderParts.Count, _skeleton.NumParts);
+        var poseTransforms = EmrPose.BuildTPoseTransforms(_skeleton, count);
+        for (int i = 0; i < _renderParts.Count; i++)
+        {
+            Matrix4x4 transform = i < poseTransforms.Length
+                ? ApplyClassicBindPose(poseTransforms[i], i)
+                : Matrix4x4.Identity;
+            _renderParts[i].ApplyTransform(transform);
+        }
+    }
+
+    // Match the viewer's front preset. Blender's default OBJ importer converts Y-up to Z-up.
+    private Matrix4x4 BlenderWorldTransform =>
+        Matrix4x4.CreateRotationY(_viewport.ForwardYaw) * Matrix4x4.CreateScale(1, -1, -1);
+
+    private Vector3 ConvertViewerWorldToBlender(Vector3 point) => Vector3.Transform(point, BlenderWorldTransform);
+    private Vector3 ConvertBlenderToViewerWorld(Vector3 point) =>
+        Vector3.Transform(point, Matrix4x4.Transpose(BlenderWorldTransform));
+
+    private void ExportTPoseObjAndMtl(string objPath)
+    {
+        using var textureBitmap = CreateTextureBitmap();
+        var pages = _survivor == null && _texture?.HasCluts == true ? GetTimAtlasPages(_texture) : null;
+        float width = textureBitmap?.Width ?? 256;
+        float height = textureBitmap?.Height ?? 256;
+        string mtlPath = Path.ChangeExtension(objPath, ".mtl");
+        using var mtl = new StreamWriter(mtlPath, false, new UTF8Encoding(false));
+        mtl.WriteLine("# Tool Hazard T-pose humanoid texture/material export");
+        mtl.WriteLine("newmtl Material_0");
+        mtl.WriteLine("Ka 1.000 1.000 1.000");
+        mtl.WriteLine("Kd 1.000 1.000 1.000");
+        mtl.WriteLine("Ks 0.000 0.000 0.000");
+        mtl.WriteLine("d 1.000");
+        string textureName = Path.ChangeExtension(Path.GetFileName(objPath), ".png");
+        if (textureBitmap != null) mtl.WriteLine($"map_Kd {textureName}");
+
+        using var writer = new StreamWriter(objPath, false, new UTF8Encoding(false));
+        writer.WriteLine("# Tool Hazard whole humanoid mesh, T-pose world coordinates");
+        writer.WriteLine("mtllib " + Path.GetFileName(mtlPath));
+
+        int vertexBase = 1;
+        int normalBase = 1;
+        int uvBase = 1;
+        int partIndex = 0;
+        foreach (var part in _renderParts)
+        {
+            if (!part.Visible) continue;
+            writer.WriteLine($"o part_{partIndex:D2}");
+            writer.WriteLine("usemtl Material_0");
+            foreach (Vector3 p in part.Vertices)
+            {
+                Vector3 blender = ConvertViewerWorldToBlender(p);
+                writer.WriteLine(FormattableString.Invariant($"v {blender.X / 1000f:R} {blender.Y / 1000f:R} {blender.Z / 1000f:R}"));
+            }
+            foreach (Vector3 n in part.Normals)
+            {
+                Vector3 blender = Vector3.TransformNormal(n, BlenderWorldTransform);
+                if (blender.LengthSquared() > 1e-12f) blender = Vector3.Normalize(blender);
+                writer.WriteLine(FormattableString.Invariant($"vn {blender.X:R} {blender.Y:R} {blender.Z:R}"));
+            }
+            int textureCursor = uvBase;
+            foreach (RenderFace face in part.Faces)
+            {
+                if (face.Indices.Length != 3 || face.UV.Length != 3)
+                    throw new InvalidDataException("T-pose export requires triangle faces.");
+                float offset = face.Page * 128f;
+                if (pages != null)
+                {
+                    int clut = face.Clut >= 0 && face.Clut < _texture!.ClutCount ? face.Clut : face.Page;
+                    int first = (int)MathF.Floor(face.UV.Min(p => p.X) + offset);
+                    int wrapped = ((first % _texture!.Width) + _texture.Width) % _texture.Width;
+                    int slot = pages.IndexOf((wrapped / 128 * 128, clut));
+                    if (slot >= 0) offset += slot * 128 + wrapped % 128 - first;
+                }
+                foreach (var uv in face.UV)
+                    writer.WriteLine(FormattableString.Invariant($"vt {(uv.X + offset) / width:R} {1f - uv.Y / height:R}"));
+            }
+            textureCursor = uvBase;
+            foreach (RenderFace face in part.Faces)
+            {
+                if (face.Indices.Length != 3 || face.UV.Length != 3)
+                    throw new InvalidDataException("T-pose export requires triangle faces.");
+                writer.Write("f");
+                for (int corner = 0; corner < 3; corner++)
+                {
+                    int local = face.Indices[corner];
+                    writer.Write($" {vertexBase + local}/{textureCursor++}/{normalBase + local}");
+                }
+                writer.WriteLine();
+            }
+            vertexBase += part.Vertices.Length;
+            normalBase += part.Normals.Length;
+            uvBase = textureCursor;
+            partIndex++;
+        }
+
+        textureBitmap?.Save(Path.ChangeExtension(objPath, ".png"), System.Drawing.Imaging.ImageFormat.Png);
+    }
+
+    private void ImportTPoseObjAndRestore(string objPath)
+    {
+        ApplyHumanoidTPoseTransforms();
+        var obj = new WavefrontObjFile(objPath);
+        var visibleParts = _renderParts.Where(part => part.Visible).ToArray();
+        if (_survivor != null)
+        {
+            if (obj.Objects.Count != visibleParts.Length)
+                throw new InvalidDataException($"Expected {visibleParts.Length} visible T-pose OBJ objects; found {obj.Objects.Count}.");
+
+            SurvivorNab.SurvivorPart[] target = _survivor.GetParts().ToArray();
+            for (int objectIndex = 0; objectIndex < obj.Objects.Count; objectIndex++)
+            {
+                var group = obj.Objects[objectIndex];
+                RenderPart exportPart = visibleParts[objectIndex];
+                int nativePartIndex = _renderParts.ToList().FindIndex(part => ReferenceEquals(part, exportPart));
+                if (nativePartIndex < 0 || nativePartIndex >= target.Length)
+                    throw new InvalidDataException($"Could not map visible T-pose OBJ part {objectIndex} to the native Survivor part list.");
+                SurvivorNab.SurvivorPart original = target[nativePartIndex];
+                if (exportPart.Vertices.Length != exportPart.LocalVertices.Length)
+                    throw new InvalidDataException("T-pose render state is incomplete.");
+
+                var vertices = new Vector3[exportPart.Vertices.Length];
+                var normals = new Vector3[exportPart.Normals.Length];
+                var uv = new Vector2[exportPart.Vertices.Length];
+                int vertexBase = 0;
+                for (int i = 0; i < objectIndex; i++)
+                    vertexBase += visibleParts[i].Vertices.Length;
+
+                if (!Matrix4x4.Invert(exportPart.Transform, out Matrix4x4 inverse))
+                    throw new InvalidDataException($"T-pose transform for OBJ part {objectIndex} is not invertible.");
+                foreach (RenderFace face in exportPart.Faces)
+                {
+                    if (face.Indices.Length != 3 || face.UV.Length != 3)
+                        throw new InvalidDataException($"T-pose OBJ part {objectIndex} contains a non-triangle exported face.");
+                }
+
+                var triangleFaces = group.Triangles;
+                var quads = group.Quads;
+                int incomingTriangleCount = triangleFaces.Count + quads.Count * 2;
+                int exportedTriangleCount = exportPart.Faces.Count;
+                if (quads.Count != 0)
+                    incomingTriangleCount = triangleFaces.Count + quads.Count * 2;
+                if (incomingTriangleCount != exportedTriangleCount)
+                    throw new InvalidDataException($"OBJ part {objectIndex} changed triangle count: expected {exportedTriangleCount}; found {incomingTriangleCount}.");
+
+                var incomingCorners = triangleFaces
+                    .SelectMany(t => new[] { t.a, t.b, t.c })
+                    .Concat(quads.SelectMany(q => new[] { q.a, q.b, q.c, q.a, q.c, q.d }))
+                    .ToArray();
+                if (incomingCorners.Length != exportPart.Vertices.Length)
+                    throw new InvalidDataException($"OBJ part {objectIndex} changed vertex/face topology: expected {exportPart.Vertices.Length} corner entries; found {incomingCorners.Length}.");
+
+                if (incomingCorners.Select(c => c.Vertex).Distinct().Count() != vertices.Length)
+                    throw new InvalidDataException("Keep all Survivor vertices separate when editing.");
+                for (int corner = 0; corner < incomingCorners.Length; corner++)
+                {
+                    var faceVertex = incomingCorners[corner];
+                    if ((uint)faceVertex.Vertex >= (uint)obj.Vertices.Count ||
+                        (uint)faceVertex.Normal >= (uint)obj.Normals.Count ||
+                        (uint)faceVertex.Texture >= (uint)obj.TextureCoordinates.Count)
+                        throw new InvalidDataException($"OBJ part {objectIndex} contains an invalid vertex, normal, or UV index.");
+                    int localIndex = faceVertex.Vertex - vertexBase;
+                    if ((uint)localIndex >= (uint)exportPart.Vertices.Length)
+                        throw new InvalidDataException($"OBJ part {objectIndex} refers to a vertex outside its exported object range.");
+                    if (exportPart.Faces.Count == 0)
+                        throw new InvalidDataException($"T-pose OBJ part {objectIndex} has no exported faces.");
+
+                    Vector3 blenderWorldPosition = new Vector3(
+                        (float)obj.Vertices[faceVertex.Vertex].x * 1000f,
+                        (float)obj.Vertices[faceVertex.Vertex].y * 1000f,
+                        (float)obj.Vertices[faceVertex.Vertex].z * 1000f);
+                    Vector3 blenderWorldNormal = new Vector3(
+                        (float)obj.Normals[faceVertex.Normal].x,
+                        (float)obj.Normals[faceVertex.Normal].y,
+                        (float)obj.Normals[faceVertex.Normal].z);
+                    Vector3 worldPosition = ConvertBlenderToViewerWorld(blenderWorldPosition);
+                    Vector3 worldNormal = ConvertBlenderToViewerWorld(blenderWorldNormal);
+                    Vector3 localPosition = Vector3.Transform(worldPosition, inverse);
+                    Vector3 localNormal = Vector3.TransformNormal(worldNormal, inverse);
+                    if (localNormal.LengthSquared() > 1e-12f) localNormal = Vector3.Normalize(localNormal);
+
+                    var sourceUv = obj.TextureCoordinates[faceVertex.Texture];
+                    float textureWidth = _survivor.Texture.Width;
+                    float textureHeight = _survivor.Texture.Height;
+                    uv[localIndex] = new Vector2(
+                        (float)sourceUv.u * textureWidth - original.TexturePage * 128f,
+                        (float)(1.0 - sourceUv.v) * textureHeight);
+                    vertices[localIndex] = localPosition;
+                    normals[localIndex] = localNormal;
+                }
+
+                target[nativePartIndex] = new SurvivorNab.SurvivorPart(
+                    vertices, normals, uv, original.TexturePage, original.NodeIndex, true);
+            }
+
+            _survivor.ApplyParts(target);
+            return;
+        }
+
+        if (_model == null || _mesh.SelectedIndex < 0)
+            throw new InvalidDataException("No classic RE mesh is selected.");
+        if (_skeleton == null)
+            throw new InvalidDataException("The classic RE mesh has no skeleton.");
+
+        if (obj.Objects.Count != visibleParts.Length)
+            throw new InvalidDataException($"Expected {visibleParts.Length} visible T-pose OBJ objects; found {obj.Objects.Count}.");
+
+        IModelMesh current = _model.GetMesh(_mesh.SelectedIndex);
+        byte[] data = current.Data.ToArray();
+        int cursor = 0;
+        for (int i = 0; i < _renderParts.Count; i++)
+        {
+            var part = _renderParts[i];
+            if (!part.Visible) continue;
+            var group = obj.Objects[Array.IndexOf(visibleParts, part)];
+            int count = part.LocalVertices.Length;
+            if (!Matrix4x4.Invert(part.Transform, out var inverse) ||
+                group.Quads.Count != 0 || group.Triangles.Count != part.Faces.Count)
+                throw new InvalidDataException($"Invalid transform or topology for part {i}.");
+            for (int f = 0; f < part.Faces.Count; f++)
+            {
+                var tri = group.Triangles[f];
+                var indices = part.Faces[f].Indices;
+                if (tri.a.Vertex != cursor + indices[0] || tri.b.Vertex != cursor + indices[1] ||
+                    tri.c.Vertex != cursor + indices[2])
+                    throw new InvalidDataException($"Keep the exported vertex and face order for part {i}.");
+            }
+            (int offset, int slots) = current switch
+            {
+                Tmd m => (12 + m.Objects[i].vtx_offset, (int)m.Objects[i].vtx_count),
+                Md1 m => (12 + m.Objects[i * 2].vtx_offset, (int)m.Objects[i * 2].vtx_count),
+                Md2 m => (8 + m.Objects[i].vtx_offset, (int)m.Objects[i].vtx_count),
+                _ => throw new NotSupportedException("Unsupported classic mesh.")
+            };
+            if (slots != count || cursor + count > obj.Vertices.Count)
+                throw new InvalidDataException($"Vertex count mismatch for part {i}.");
+            for (int j = 0; j < count; j++)
+            {
+                var v = obj.Vertices[cursor++];
+                var world = ConvertBlenderToViewerWorld(new Vector3((float)v.x, (float)v.y, (float)v.z) * 1000f);
+                var p = Vector3.Transform(world, inverse);
+                var xyz = MemoryMarshal.Cast<byte, short>(data.AsSpan(offset + j * 8, 6));
+                xyz[0] = checked((short)MathF.Round(p.X));
+                xyz[1] = checked((short)MathF.Round(p.Y));
+                xyz[2] = checked((short)MathF.Round(p.Z));
+            }
+        }
+        if (cursor != obj.Vertices.Count) throw new InvalidDataException("Unexpected extra vertices.");
+        _model.SetMesh(_mesh.SelectedIndex, current switch
+        {
+            Tmd => new Tmd(data),
+            Md1 => new Md1(data),
+            Md2 => new Md2(data),
+            _ => throw new NotSupportedException()
+        });
     }
 
     private void ExportMesh(bool selectedPart, bool native)
@@ -4757,7 +5102,7 @@ public sealed class BiohazardModelViewerForm : Form
         }
     }
 
-    private sealed class SurvivorNab
+    private sealed partial class SurvivorNab
     {
         private const int VertexStride = 36;
         private const int SurfaceFormatOffset = 360;
@@ -5156,6 +5501,11 @@ public sealed class BiohazardModelViewerForm : Form
         // pointers live in the file), so those images are fitted to the atlas.
         public void ReplaceTexture(Bitmap bitmap)
         {
+            if (Materials() is { } maps)
+            {
+                ReplaceMap(maps, "BASE", bitmap);
+                return;
+            }
             if (Texture.SurfaceCount != 1 || (bitmap.Width == Texture.Width && bitmap.Height == Texture.Height))
             {
                 Texture.Replace(bitmap, _data);
@@ -5902,7 +6252,7 @@ public sealed class BiohazardModelViewerForm : Form
             return result;
         }
 
-        private IEnumerable<SurvivorPart> GetParts()
+        internal IEnumerable<SurvivorPart> GetParts()
         {
             for (int groupIndex = 0; groupIndex < _groups.Length; groupIndex++)
             {
@@ -5913,7 +6263,7 @@ public sealed class BiohazardModelViewerForm : Form
             }
         }
 
-        private void ApplyParts(SurvivorPart[] parts)
+        internal void ApplyParts(SurvivorPart[] parts)
         {
             if (parts.Length != _groups.Length) throw new InvalidDataException($"Expected {_groups.Length} Survivor mesh parts, found {parts.Length}.");
             var vertices = new List<Vector3>(); var normals = new List<Vector3>(); var uv = new List<Vector2>();
@@ -6460,7 +6810,7 @@ public sealed class BiohazardModelViewerForm : Form
         }
     }
 
-    private sealed class SurvivorHmd
+    private sealed partial class SurvivorHmd
     {
         private sealed record HmdMeshPart(int VertexTop, RenderPart RenderPart);
 
@@ -6988,7 +7338,7 @@ public sealed class BiohazardModelViewerForm : Form
         }
     }
 
-    private sealed class ModelViewport : Control
+    private sealed partial class ModelViewport : Control
     {
         private List<RenderPart> _parts = new();
         private float _yaw = -0.55f, _pitch = 0.25f, _zoom = 1;
@@ -7032,6 +7382,7 @@ public sealed class BiohazardModelViewerForm : Form
             DoubleBuffered = true;
             BackColor = Color.FromArgb(28, 30, 34);
             SetStyle(ControlStyles.ResizeRedraw, true);
+            AddTools();
             _selectionPulse.Tick += (_, _) =>
             {
                 if (_selectedPart >= 0) Invalidate();
@@ -7041,7 +7392,7 @@ public sealed class BiohazardModelViewerForm : Form
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) _selectionPulse.Dispose();
+            if (disposing) { _selectionPulse.Dispose(); _toolTips.Dispose(); }
             base.Dispose(disposing);
         }
 
@@ -7049,6 +7400,7 @@ public sealed class BiohazardModelViewerForm : Form
         public void SelectPart(int index)
         {
             if (index == _selectedPart) return;
+            CancelDrag();
             _selectedPart = index;
             _selectionStartTicks = Environment.TickCount64;
             if (index >= 0)
@@ -7064,6 +7416,9 @@ public sealed class BiohazardModelViewerForm : Form
 
         public void SetModel(List<RenderPart> parts, IViewerTexture? texture)
         {
+            CancelDrag();
+            _tool = Tool.Orbit;
+            foreach (var button in _buttons) button.Visible = parts.Count > 0 && CanEdit?.Invoke() == true;
             _parts = parts;
             _texture = texture;
             _selectedPart = -1;
@@ -7107,10 +7462,11 @@ public sealed class BiohazardModelViewerForm : Form
 
         public void SetViewPreset(float yawOffset, float pitch) => SetView(ForwardYaw + yawOffset, pitch);
 
-        protected override void OnMouseDown(MouseEventArgs e) { _dragging = e.Button == MouseButtons.Left; _lastMouse = e.Location; Capture = _dragging; }
-        protected override void OnMouseUp(MouseEventArgs e) { _dragging = false; Capture = false; }
+
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
+            if (_before != null) { Preview(e.Location); return; }
             if (_dragging)
             {
                 _yaw += (e.X - _lastMouse.X) * 0.012f;
@@ -7181,6 +7537,7 @@ public sealed class BiohazardModelViewerForm : Form
             }
             if (_showBones && _joints.Count > 0)
                 DrawSkeleton(e.Graphics, rotation, scale);
+            DrawTools(e.Graphics);
             TextRenderer.DrawText(e.Graphics, "Drag: orbit   Wheel: zoom   Ctrl+R: reset   Ctrl+W: wireframe   Ctrl+B: bones", Font,
                 new Point(10, Height - 26), Color.Silver);
         }

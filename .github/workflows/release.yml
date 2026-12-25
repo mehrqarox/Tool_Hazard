@@ -48,7 +48,7 @@ jobs:
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          name: Tool Hazard ${{ github.ref_name }}
+          name: ${{ github.ref_name == 'v1.0.4' && 'X-Mas Update' || format('Tool Hazard {0}', github.ref_name) }}
           body_path: RELEASE_NOTES.md
           files: ToolHazard-${{ github.ref_name }}-win-x64.zip
           fail_on_unmatched_files: true

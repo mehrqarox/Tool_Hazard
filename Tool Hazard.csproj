@@ -13,7 +13,7 @@
 
   <!-- Release version. Keep this in sync with the vX.Y.Z git tag:
        the in-app updater compares its own version against GitHub releases. -->
-  <Version>1.0.3</Version>
+  <Version>1.0.4</Version>
   <!-- Deliberately pinned: .NET stores user settings in a folder keyed by the
        assembly version, so bumping it on every release would reset everyone's
        settings after an update. The updater reads the informational version. -->
@@ -30,6 +30,7 @@
 </PropertyGroup>
 
   <ItemGroup>
+    <None Update="ToolHazardBlenderLiveLink.py" CopyToPublishDirectory="PreserveNewest" />
     <None Remove="Biohazard\PIX\Res.res" />
     <None Remove="RE4_UHD_UDAS_Tool.exe" />
     <None Remove="Resources\Biohazard\encoding.xml" />
