@@ -66,6 +66,7 @@ namespace Tool_Hazard
                                 "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             InitializeComponent();
+            ConfigureBiohazard15ModelTools();
             InitializeSnow();
             UpdateStatus("Ready");
 
@@ -134,7 +135,10 @@ namespace Tool_Hazard
             // The extractor is part of the Behind The Mask patch tools.
             var survivorDiscExtractorMenuItem = new ToolStripMenuItem("Extract Game Data from Disc Image (.BIN/.ISO)...");
             survivorDiscExtractorMenuItem.Click += SurvivorDiscExtractorMenuItem_Click;
-            classicRebirthToolsToolStripMenuItem3.DropDownItems.Add(survivorDiscExtractorMenuItem);
+            var btmItems = classicRebirthToolsToolStripMenuItem3.DropDownItems;
+            btmItems.Insert(0, survivorDiscExtractorMenuItem);
+            btmItems.Add(new ToolStripSeparator());
+            btmItems.Add("Auto-installer...", null, async (_, _) => await ExtractSurvivorAsync(true));
 
             var tplExplorerMenuItem = new ToolStripMenuItem("TPL Explorer (UHD refs / GC-Wii)");
             tplExplorerMenuItem.Click += (_, _) => new TplExplorerForm().Show(this);
@@ -253,6 +257,23 @@ namespace Tool_Hazard
 
             // White Day PET model viewer — opens the unified Model Viewer with a PET file prompt.
             pETToolStripMenuItem.Click += pETToolStripMenuItem_Click;
+        }
+
+        private void ConfigureBiohazard15ModelTools()
+        {
+            // Supplied BIO1.5 PLD/PLW samples use the same four-entry directory layout as RE2.
+            pLDToolStripMenuItem2.Enabled = true;
+            pLDToolStripMenuItem2.DropDownItems.AddRange(new ToolStripItem[]
+            {
+                new ToolStripMenuItem("Unpack (Original)", null, (_, e) => unpackOriginalToolStripMenuItem2_Click(this, e)),
+                new ToolStripMenuItem("Repack (Original)", null, (_, e) => repackOriginalToolStripMenuItem2_Click(this, e)),
+                new ToolStripSeparator(),
+                new ToolStripMenuItem("Unpack (Editable)", null, (_, e) => unpackEditableToolStripMenuItem2_Click(this, e)),
+                new ToolStripMenuItem("Repack (Editable)", null, (_, e) => repackEditableToolStripMenuItem2_Click(this, e))
+            });
+
+            pLWToolStripMenuItem3.Enabled = true;
+            pLWToolStripMenuItem3.Click += (_, e) => PlwExportRe2_Click(this, e);
         }
 
         // --------------------------------------------------------------------
@@ -1594,6 +1615,9 @@ namespace Tool_Hazard
         /// disc image so the Survivor viewers can open the game's real files.
         /// </summary>
         private async void SurvivorDiscExtractorMenuItem_Click(object? sender, EventArgs e)
+            => await ExtractSurvivorAsync(false);
+
+        private async Task ExtractSurvivorAsync(bool installPatch)
         {
             using var openDialog = new OpenFileDialog
             {
@@ -1606,7 +1630,9 @@ namespace Tool_Hazard
 
             using var folderDialog = new FolderBrowserDialog
             {
-                Description = "Choose where to extract the game data (installed-layout: Resource, PSX_DATA, FIXRES, nab, Save)",
+                Description = installPatch
+                    ? "Choose a parent folder. Tool Hazard will create Biohazard Gun Survivor Game Data and install the latest Behind The Mask patch there."
+                    : "Choose where to extract the game data (installed-layout: Resource, PSX_DATA, FIXRES, nab, Save)",
                 UseDescriptionForTitle = true
             };
             if (folderDialog.ShowDialog(this) != DialogResult.OK)
@@ -1615,9 +1641,16 @@ namespace Tool_Hazard
             string imagePath = openDialog.FileName;
             string outputDir = Path.Combine(folderDialog.SelectedPath, "Biohazard Gun Survivor Game Data");
 
-            UpdateStatus("Extracting game data from disc image...");
+            classicRebirthToolsToolStripMenuItem3.Enabled = false;
             try
             {
+                if (installPatch && Directory.Exists(outputDir) && Directory.EnumerateFileSystemEntries(outputDir).Any())
+                {
+                    MessageBox.Show(this, $"This folder already contains files:\n{outputDir}\n\nChoose a different parent folder or use Install/Update for an existing game.",
+                        "Behind The Mask Auto-installer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                UpdateStatus("Extracting game data from disc image...");
                 int lastPercent = -1;
                 int fileCount = await Task.Run(() =>
                     Tool_Hazard.Biohazard.Survivor.SurvivorIsoExtractor.Extract(
@@ -1632,6 +1665,16 @@ namespace Tool_Hazard
                             }
                         }));
 
+                if (installPatch)
+                {
+                    if (fileCount == 0 || !File.Exists(Path.Combine(outputDir, "gun_bio.exe")) ||
+                        !Directory.Exists(Path.Combine(outputDir, "Resource")))
+                        throw new InvalidDataException("The extracted files do not contain gun_bio.exe and Resource. Use the Chinese/Taiwanese PC release. No patch was installed.");
+
+                    var rebirth = new RebirthManager(UpdateRebirthStatus);
+                    await rebirth.Install(BioVersion.BiohazardSurvivor, outputDir);
+                    return;
+                }
                 MessageBox.Show(this,
                     $"Extracted {fileCount} file entries to:\n{outputDir}",
                     "Survivor Disc Extractor",
@@ -1647,6 +1690,10 @@ namespace Tool_Hazard
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
                 UpdateStatus("Survivor disc extraction failed");
+            }
+            finally
+            {
+                classicRebirthToolsToolStripMenuItem3.Enabled = true;
             }
         }
 

@@ -22,6 +22,8 @@ public sealed partial class BiohazardModelViewerForm : Form
     private readonly Label _details = new() { AutoSize = false, Dock = DockStyle.Bottom, Height = 124, Padding = new Padding(6) };
     private readonly Label _partInfo = new() { AutoSize = false, Dock = DockStyle.Bottom, Height = 50, Padding = new Padding(6) };
     private readonly ComboBox _animation = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170 };
+    private readonly Button _motionTracksButton = new() { Text = "Tracks...", AutoSize = true, Visible = false };
+    private readonly ContextMenuStrip _motionTracksMenu = new();
     private readonly Button _playPause = new() { Text = "Play", AutoSize = true };
     private readonly TrackBar _timeline = new() { Minimum = 0, Maximum = 0, TickStyle = TickStyle.None, Width = 330, AutoSize = false, Height = 28 };
     private readonly Label _frameLabel = new() { Text = "0 / 0", AutoSize = true, Padding = new Padding(4, 6, 0, 0) };
@@ -137,6 +139,11 @@ public sealed partial class BiohazardModelViewerForm : Form
             new ToolStripMenuItem("Fit selected part to size...", null, (_, _) => FitSelectedPart()),
             new ToolStripMenuItem("Adjust selected part UVs...", null, (_, _) => AdjustPartUvs()),
             new ToolStripMenuItem("Weld vertices by distance + recalculate normals (outside)...", null, (_, _) => WeldSurvivorNormals()) });
+        _motionTracksMenu.Opening += (_, _) => PopulateTracks(_motionTracksMenu);
+        _motionTracksButton.Click += (_, _) => _motionTracksMenu.Show(_motionTracksButton, new Point(0, _motionTracksButton.Height));
+        var weightMenu = new ToolStripMenuItem("NAB weights");
+        meshMenu.DropDownItems.Add(weightMenu);
+        meshMenu.DropDownOpening += (_, _) => PopulateWeights(weightMenu);
         var textureMenu = new ToolStripMenuItem("Texture");
         var materialMenu = new ToolStripMenuItem("NAB material maps");
         textureMenu.DropDownOpening += (_, _) => PopulateMaterialMenu(materialMenu);
@@ -165,7 +172,7 @@ public sealed partial class BiohazardModelViewerForm : Form
         var playback = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 42, Padding = new Padding(6, 5, 6, 4), WrapContents = false };
         var previous = new Button { Text = "◀", AutoSize = true };
         var next = new Button { Text = "▶", AutoSize = true };
-        playback.Controls.AddRange(new Control[] { new Label { Text = "Animation", AutoSize = true, Padding = new Padding(0, 7, 0, 0) }, _animation, previous, _playPause, next, _timeline, _frameLabel, new Label { Text = "Speed %", AutoSize = true, Padding = new Padding(8, 7, 0, 0) }, _speed });
+        playback.Controls.AddRange(new Control[] { new Label { Text = "Animation", AutoSize = true, Padding = new Padding(0, 7, 0, 0) }, _animation, _motionTracksButton, previous, _playPause, next, _timeline, _frameLabel, new Label { Text = "Speed %", AutoSize = true, Padding = new Padding(8, 7, 0, 0) }, _speed });
         var meshLabel = new Label { Text = "Mesh", Dock = DockStyle.Top, Height = 22 };
         _mesh.Dock = DockStyle.Top;
         var partsLabel = new Label { Text = "Visible parts", Dock = DockStyle.Top, Height = 28, Padding = new Padding(0, 7, 0, 0) };
@@ -218,7 +225,7 @@ public sealed partial class BiohazardModelViewerForm : Form
         using var dialog = new OpenFileDialog
         {
             Title = "Open Biohazard model (classic or RE4 / White Day PET)",
-            Filter = "All supported models (*.emd;*.pld;*.nab;*.hmd;*.bin;*.pmd;*.smx;*.smd;*.obj;*.pet)|*.emd;*.pld;*.nab;*.hmd;*.bin;*.pmd;*.smx;*.smd;*.obj;*.pet|Biohazard models (*.emd;*.pld;*.nab;*.hmd)|*.emd;*.pld;*.nab;*.hmd|RE4 models (*.bin;*.pmd;*.smx)|*.bin;*.pmd;*.smx|Scenario / generic (*.smd;*.obj)|*.smd;*.obj|White Day PET (*.pet)|*.pet|All files (*.*)|*.*"
+            Filter = "All supported models (*.emd;*.pld;*.plw;*.nab;*.hmd;*.bin;*.pmd;*.smx;*.smd;*.obj;*.pet)|*.emd;*.pld;*.plw;*.nab;*.hmd;*.bin;*.pmd;*.smx;*.smd;*.obj;*.pet|Biohazard models (*.emd;*.pld;*.plw;*.nab;*.hmd)|*.emd;*.pld;*.plw;*.nab;*.hmd|RE4 models (*.bin;*.pmd;*.smx)|*.bin;*.pmd;*.smx|Scenario / generic (*.smd;*.obj)|*.smd;*.obj|White Day PET (*.pet)|*.pet|All files (*.*)|*.*"
         };
         if (dialog.ShowDialog(this) == DialogResult.OK) Open(dialog.FileName);
     }
@@ -227,6 +234,8 @@ public sealed partial class BiohazardModelViewerForm : Form
     {
         try
         {
+            _motionTracksButton.Visible = false;
+            _motionTracksButton.Enabled = false;
             // Clear any PET state so the mesh-dropdown dispatch below can't
             // accidentally rebuild a stale PET mesh (SelectedIndexChanged fires
             // LoadSelectedMesh() synchronously).
@@ -298,6 +307,7 @@ public sealed partial class BiohazardModelViewerForm : Form
         try
         {
             SurvivorNab survivor = SurvivorNab.FromFile(path);
+            ClearRe4State();
             _viewport.ForwardYaw = MathF.PI;
             _survivor = survivor;
             _survivorHmd = null;
@@ -306,20 +316,10 @@ public sealed partial class BiohazardModelViewerForm : Form
             _texture = null;
             _texturePath = "Embedded NAB texture";
             SetPlaying(false);
-            _animations.Clear();
-            _animation.Items.Clear();
-            if (survivor.HasAnimations)
-            {
-                for (int i = 0; i < survivor.SelectorCount; i++)
-                    _animation.Items.Add($"Selector {i:X2} ({survivor.GetAnimationDuration(i)} frames)");
-            }
-            _animation.Enabled = _playPause.Enabled = _timeline.Enabled = _animation.Items.Count != 0;
-            if (_animation.Items.Count != 0) _animation.SelectedIndex = 0;
-            else UpdateTimeline(0, 0);
+            ConfigureSurvivorAnimationSelector(survivor);
             _mesh.Items.Clear();
-            _mesh.Items.Add("Survivor PC mesh");
+            _mesh.Items.Add(survivor.IsPacked ? "Custom NAB (BTM1)" : "Survivor PC mesh");
             _mesh.SelectedIndex = 0;
-            LoadSurvivorMesh();
             if (survivor.HasAnimations) ApplyCurrentPose();
             Text = $"Tool Hazard Model Viewer - {Path.GetFileName(path)}";
         }
@@ -327,6 +327,31 @@ public sealed partial class BiohazardModelViewerForm : Form
         {
             MessageBox.Show(this, $"Open failed:\n{ex.Message}", "Tool Hazard Model Viewer", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
+    }
+
+    private void ConfigureSurvivorAnimationSelector(SurvivorNab survivor)
+    {
+        _animations.Clear();
+        _animation.Items.Clear();
+        int[] trackClips = survivor.AvailableTrackClips();
+        _motionTracksButton.Visible = trackClips.Length != 0;
+        _motionTracksButton.Enabled = false;
+
+        if (survivor.HasAnimations)
+        {
+            for (int i = 0; i < survivor.SelectorCount; i++)
+                _animation.Items.Add($"Selector {i:X2} ({survivor.GetAnimationDuration(i)} frames)");
+        }
+        else
+        {
+            foreach (int clip in trackClips)
+                _animation.Items.Add($"PL08 clip {clip:D2} (motion tracks)");
+        }
+
+        _animation.Enabled = _animation.Items.Count != 0;
+        _playPause.Enabled = _timeline.Enabled = survivor.HasAnimations && _animation.Items.Count != 0;
+        if (_animation.Items.Count != 0) _animation.SelectedIndex = 0;
+        else UpdateTimeline(0, 0);
     }
 
     private void OpenSurvivorHmd(string path)
@@ -1960,7 +1985,8 @@ public sealed partial class BiohazardModelViewerForm : Form
         _viewport.SetSkeleton(
             bindPose.Select(t => new Vector3(t.M41, t.M42, t.M43)).ToList(),
             Enumerable.Range(0, bindPose.Length).Select(_survivor.GetParentIndex).ToList());
-        _details.Text = $"Game: Resident Evil Survivor PC\r\nType: NAB + NAC\r\nParts: {_renderParts.Count:N0}  Triangles: {_survivor.TriangleCount:N0}\r\nTexture: Embedded {_survivor.Texture.Width}x{_survivor.Texture.Height} A1R5G5B5 ({_survivor.Texture.SurfaceCount} surface(s))\r\nAnimation bank: {(_survivor.HasAnimationBank ? Path.GetFileName(_survivor.AnimationPath) : "Not found")}  Selectors: {_survivor.SelectorCount}";
+        string nabFormat = _survivor.IsPacked ? "Custom NAB (BTM1)" : "Original NAB";
+        _details.Text = $"Game: Resident Evil Survivor PC\r\nType: {nabFormat} + NAC\r\nParts: {_renderParts.Count:N0}  Triangles: {_survivor.TriangleCount:N0}\r\nTexture: Embedded {_survivor.Texture.Width}x{_survivor.Texture.Height} A1R5G5B5 ({_survivor.Texture.SurfaceCount} surface(s))\r\nAnimation bank: {(_survivor.HasAnimationBank ? Path.GetFileName(_survivor.AnimationPath) : "Not found")}  Selectors: {_survivor.SelectorCount}";
     }
 
     private void LoadAnimations(ModelFile model)
@@ -2007,6 +2033,7 @@ public sealed partial class BiohazardModelViewerForm : Form
     private void SelectAnimation()
     {
         SetPlaying(false);
+        UpdateMotionTracksButton();
         _animationTime = 0;
         AnimationChoice? choice = CurrentAnimation;
         if (choice != null)
@@ -2020,13 +2047,18 @@ public sealed partial class BiohazardModelViewerForm : Form
         ApplyCurrentPose();
     }
 
+    private void UpdateMotionTracksButton()
+    {
+        _motionTracksButton.Enabled = _survivor?.HasAnyTrack(_animation.SelectedIndex) == true;
+    }
+
     private AnimationChoice? CurrentAnimation => (uint)_animation.SelectedIndex < (uint)_animations.Count
         ? _animations[_animation.SelectedIndex] : null;
 
     private int CurrentAnimationDuration => CurrentAnimation is AnimationChoice choice
         ? choice.Edd.GetAnimationDuration(choice.AnimationIndex)
-        : _survivor != null && (uint)_animation.SelectedIndex < (uint)_survivor.SelectorCount
-            ? _survivor.GetAnimationDuration(_animation.SelectedIndex) : 0;
+        : _survivor is { HasAnimations: true } survivor && (uint)_animation.SelectedIndex < (uint)survivor.SelectorCount
+            ? survivor.GetAnimationDuration(_animation.SelectedIndex) : 0;
 
     private void SetPlaying(bool playing)
     {
@@ -4735,12 +4767,28 @@ public sealed partial class BiohazardModelViewerForm : Form
 
     private void LoadDefaultTexture(ModelFile model, string modelPath)
     {
+        _weaponPlayerTexture = null;
         _texture = null;
         _texturePath = null;
         if (CountChunksOfKind(model, ModelFile.ChunkKind.Texture) > 0)
         {
             _texture = model.GetTim(0);
             _texturePath = "Embedded TIM";
+            // The prototype stores the hand and weapon on separate VRAM pages.
+            // Borrow the matching player's atlas for display only, never for save.
+            string stem = Path.GetFileNameWithoutExtension(modelPath);
+            if (model is PlwFile && model.Version == Tool_Hazard.Biohazard.BioVersion.Biohazard2 &&
+                _texture.Width < 128 && _texture.ClutCount == 1 && stem.Length == 7 && char.ToUpperInvariant(stem[4]) == 'W')
+            {
+                string player = Path.Combine(Path.GetDirectoryName(modelPath) ?? "", stem[..4] + ".PLD");
+                try {
+                    if (File.Exists(player) && ModelFile.FromFile(player) is PldFile pld &&
+                        pld.GetTim(0) is { Width: >= 256, Height: 256, ClutCount: >= 2 } atlas)
+                        _weaponPlayerTexture = new TimTexture(atlas);
+                }
+                catch (Exception e) when (e is IOException or InvalidDataException or ArgumentException)
+                { /* An optional atlas must not prevent opening the weapon. */ }
+            }
         }
         else
         {
@@ -4762,6 +4810,8 @@ public sealed partial class BiohazardModelViewerForm : Form
         try { return model.GetMesh(meshNumber).NumParts == 0; }
         catch { return true; }
     }
+
+    private TimTexture? _weaponPlayerTexture;
 
     private void LoadSelectedMesh()
     {
@@ -4820,6 +4870,13 @@ public sealed partial class BiohazardModelViewerForm : Form
                         new[] { new Vector2(uv.u3, uv.v3), new Vector2(uv.u2, uv.v2), new Vector2(uv.u1, uv.v1) }, page, clut));
                 }
                 triangles += triObject.pri_count + quadObject.pri_count * 2;
+                if (_weaponPlayerTexture is { } player && _texturePath == "Embedded TIM")
+                    for (int f = 0; f < faces.Count; f++)
+                    {
+                        var face = faces[f];
+                        if (face.Page == 1 && face.Clut == 1)
+                            faces[f] = face with { Texture = player };
+                    }
                 var part = new RenderPart(localVertices, faces);
                 part.ApplyTransform(ApplyClassicBindPose(partTransforms[i], i));
                 parts.Add(part);
@@ -4846,9 +4903,13 @@ public sealed partial class BiohazardModelViewerForm : Form
             _viewport.SetModel(parts, _texture == null ? null : new TimTexture(_texture));
             _renderParts = parts;
             if (skeleton != null)
+            {
                 SetSkeletonFromWorld(_viewport, skeleton, BuildPartTransforms(skeleton, skeleton.NumParts, keyFrame, _tPose));
+            }
             else
+            {
                 _viewport.SetSkeleton(null, null);
+            }
             string texture = _texture == null ? "None" : $"{(_texturePath == "Embedded TIM" ? _texturePath : Path.GetFileName(_texturePath))} ({_texture.Width}x{_texture.Height})";
             string textureLayout = _texture == null ? "" : "\r\n" + DescribeTimTextureLayout();
             string vertexBinding = _re3VertexBind == null ? "" : $"\r\nRE3 vertex bind: {_re3VertexBind.BindPose.Length} root-relative joints, {_re3VertexBind.LimbCount} seam groups";
@@ -4885,7 +4946,7 @@ public sealed partial class BiohazardModelViewerForm : Form
 
     private static void SetSkeletonFromWorld(ModelViewport viewport, Emr? skeleton, Matrix4x4[] world)
     {
-        if (skeleton == null || world.Length == 0)
+        if (skeleton == null || skeleton.NumArmatures == 0 || world.Length == 0)
         {
             viewport.SetSkeleton(null, null);
             return;
@@ -4896,8 +4957,11 @@ public sealed partial class BiohazardModelViewerForm : Form
         var parents = new int[world.Length];
         for (int i = 0; i < world.Length; i++) parents[i] = -1;
         for (int i = 0; i < world.Length; i++)
-            foreach (byte child in skeleton.GetArmatureParts(i))
+        {
+            var children = skeleton.GetArmatureParts(i);
+            foreach (byte child in children)
                 if (child < parents.Length) parents[child] = i;
+        }
         viewport.SetSkeleton(joints, new List<int>(parents));
     }
 
@@ -5021,7 +5085,7 @@ public sealed partial class BiohazardModelViewerForm : Form
             if ((uint)slot >= (uint)_tims.Length) return 0;
             var tim = _tims[slot];
             if (localX >= tim.Width || y >= tim.Height) return 0;
-            return tim.GetPixel(localX, y, palette);
+            return tim.GetPixel(localX, y, (uint)palette < (uint)tim.ClutCount ? palette : 0);
         }
     }
 
@@ -5167,6 +5231,7 @@ public sealed partial class BiohazardModelViewerForm : Form
         public static SurvivorNab FromFile(string path)
         {
             byte[] data = File.ReadAllBytes(path);
+            var packed = SplitPacked(ref data);
             if (data.Length < 16) throw new InvalidDataException("NAB file is too small.");
             int vertexCount = BitConverter.ToInt32(data, 0);
             int triangleCount = BitConverter.ToInt32(data, 4);
@@ -5315,9 +5380,17 @@ public sealed partial class BiohazardModelViewerForm : Form
             SurvivorAnimationBank? animationBank = File.Exists(animationPath)
                 ? SurvivorAnimationBank.TryLoad(data, animationPath, rootNodeOffset, nodeCount, rootNodePointer)
                 : null;
-            return new SurvivorNab(data, vertices, normals, uv, groups, groupTextured, groupSurfacePointers,
+            var model = new SurvivorNab(data, vertices, normals, uv, groups, groupTextured, groupSurfacePointers,
                 parentIndices, bindLocalTransforms, triangleCount,
                 new SurvivorTexture(data, surfaces), animationPath, animationBank, vertexEnd, groupCountOffset);
+            model._packed=packed;
+            model.ImportLegacyMaps();
+            model.ApplyPackedColor();
+            if(packed.TryGetValue("SKIN",out var weights)){
+                model.CheckWeights(weights);
+                model._skin=weights;
+            }else if(packed.Count==0) model.ReadWeights(path);
+            return model;
         }
 
         // Reads the header of an embedded surface that follows the previous pixel block. Most dumps
@@ -5450,7 +5523,29 @@ public sealed partial class BiohazardModelViewerForm : Form
                 F(8), F(9), F(10), F(11), F(12), F(13), F(14), F(15));
         }
 
-        public void Save(string path) => File.WriteAllBytes(path, _data);
+        public void Save(string path)
+        {
+            if (_skin != null) CheckWeights(_skin);
+            if(IsPacked || _skin != null){
+                if(_skin!=null) _packed["SKIN"]=_skin;
+                if(_packed.TryGetValue("LEGS",out var legs) && (legs.Length!=28084 || BitConverter.ToUInt32(legs,8)!=VertexCrc()))
+                    throw new InvalidDataException("Leg rig does not match the edited mesh.");
+                using var buffer=new MemoryStream();
+                using var writer=new BinaryWriter(buffer);
+                writer.Write(_data);
+                foreach(var pair in _packed){
+                    writer.Write(System.Text.Encoding.ASCII.GetBytes(pair.Key));
+                    writer.Write(pair.Value.Length);
+                    writer.Write(pair.Value);
+                }
+                writer.Write(_data.Length);
+                writer.Write("BTM1"u8);
+                if(buffer.Length>67108864) throw new InvalidDataException("Packed NAB exceeds 64 MiB.");
+                File.WriteAllBytes(path,buffer.ToArray());
+                return;
+            }
+            File.WriteAllBytes(path, _data);
+        }
 
         public void SaveAnimationBank(string path)
         {
@@ -5695,8 +5790,12 @@ public sealed partial class BiohazardModelViewerForm : Form
                 int first = group.TriangleStart * 3;
                 for (int triangle = 0; triangle < group.TriangleCount; triangle++)
                 {
+                    if (part.Positions.Count > 252)
+                    {
+                        builder.Parts.Add(part);
+                        part = new Md2.Builder.Part();
+                    }
                     int source = first + triangle * 3;
-                    if (part.Positions.Count > 252) throw new InvalidDataException($"Survivor part {groupIndex} exceeds the MD2 8-bit vertex limit.");
                     byte baseIndex = (byte)part.Positions.Count;
                     for (int corner = 0; corner < 3; corner++)
                     {
@@ -6438,7 +6537,9 @@ public sealed partial class BiohazardModelViewerForm : Form
                     int source = vertexStart + i * 3;
                     int target = i * 3;
                     faces.Add(new RenderFace(new[] { target, target + 1, target + 2 },
-                        new[] { _uv[source], _uv[source + 1], _uv[source + 2] }, group.TexturePage, 0));
+                        new[] { _uv[source], _uv[source + 1], _uv[source + 2] }, group.TexturePage,
+                        WeightBone < 0 ? 0 : -1, WeightBone < 0 ? null :
+                        new[] { Heat(source, group), Heat(source+1, group), Heat(source+2, group) }));
                 }
                 var localNormals = new Vector3[vertexCount];
                 Array.Copy(_normals, vertexStart, localNormals, 0, vertexCount);
@@ -7716,18 +7817,16 @@ public sealed partial class BiohazardModelViewerForm : Form
                     int v = (int)MathF.Round(w0 * face.UV[0].Y + w1 * face.UV[1].Y + w2 * face.UV[2].Y);
                     u = ((u % tex.Width) + tex.Width) % tex.Width;
                     v = ((v % tex.Height) + tex.Height) % tex.Height;
-                    try
+                    // Prototype PLWs reference VRAM palette/page IDs outside their
+                    // small local TIM. Never throw and retry for each covered pixel.
+                    int palette = face.Clut < tex.PaletteCount ? face.Clut :
+                        face.Page < tex.PaletteCount ? face.Page : 0;
                     {
-                        uint argb = tex.GetPixel(u, v, face.Clut);
+                        uint argb = tex.GetPixel(u, v, palette);
                         color = Color.FromArgb(unchecked((int)argb));
                         if (color.A == 0) continue;
                         color = Color.FromArgb(color.A,
                             (int)(color.R * light * vr), (int)(color.G * light * vg), (int)(color.B * light * vb));
-                    }
-                    catch
-                    {
-                        try { color = Color.FromArgb(unchecked((int)tex.GetPixel(u, v, face.Page))); }
-                        catch { color = flat; }
                     }
                 }
                 depth[index] = z;

@@ -10,11 +10,14 @@ public sealed partial class BiohazardModelViewerForm
     {
         while (menu.DropDownItems.Count > 0) menu.DropDownItems[0].Dispose();
         var model = _survivor;
+        menu.Visible = false;
         menu.Enabled = false;
-        if (model == null || model.Materials() is not { } maps) return;
+        if (model?.Materials() is not { } maps) return;
+        menu.Visible = true;
         menu.Enabled = true;
-        foreach (var (key, label) in new[] { ("BASE","Color"), ("NORM","Normal"), ("ROUG","Roughness") })
+        foreach (var (key, label) in new[] { ("BASE","Color"), ("NORM","Normal"), ("ROUG","Roughness"), ("METL","Metallic") })
         {
+            if(!maps.Chunks.ContainsKey(key)) continue;
             var item = new ToolStripMenuItem(label);
             menu.DropDownItems.Add(item);
             item.DropDownItems.Add("View...", null, (_, _) => Run(() =>
@@ -59,7 +62,62 @@ public sealed partial class BiohazardModelViewerForm
 
     private sealed partial class SurvivorNab
     {
-        public MaterialSet? Materials()
+        private Dictionary<string,byte[]> _packed=new();
+        public bool IsPacked=>_packed.Count>0;
+        private static Dictionary<string,byte[]> SplitPacked(ref byte[] data){
+            var result=new Dictionary<string,byte[]>();
+            if(data.Length<8 || !data.AsSpan(data.Length-4).SequenceEqual("BTM1"u8)) return result;
+            int end=data.Length-8, start=BitConverter.ToInt32(data,end);
+            if(data.Length>67108864 || start<16 || start>=end) throw new InvalidDataException("Invalid BTM1 footer.");
+            for(int pos=start;pos<end;){
+                if(end-pos<8 || result.Count>=16) throw new InvalidDataException("Invalid BTM1 header.");
+                string tag=Encoding.ASCII.GetString(data,pos,4);
+                int length=BitConverter.ToInt32(data,pos+4);
+                pos+=8;
+                if(length<=0 || length>end-pos || !result.TryAdd(tag,data.AsSpan(pos,length).ToArray()))
+                    throw new InvalidDataException("Invalid BTM1 chunk.");
+                pos+=length;
+            }
+            Array.Resize(ref data,start);
+            return result;
+        }
+
+        public MaterialSet? Materials() => _packed.ContainsKey("BASE") ? new(-1,-1,_packed) : null;
+
+        public void ImportLegacyMaps()
+        {
+            if (ReadLegacyMaps() is not { } legacy) return;
+            foreach (var pair in legacy.Chunks)
+                if (pair.Value.Length > 0) _packed.TryAdd(pair.Key, pair.Value);
+            Array.Clear(_data, legacy.Offset, legacy.End - legacy.Offset);
+            CommitTextureEdits();
+        }
+
+        public void ApplyPackedColor(bool commit = false)
+        {
+            if (Texture.SurfaceCount != 1 || Materials() is not { } maps) return;
+            using var color = maps.Read("BASE");
+            // Ark uses only the upper-left portion of the native surface.
+            if (color.Width > Texture.Width || color.Height > Texture.Height) return;
+            byte[] target = commit ? _data : (byte[])_data.Clone();
+            var bits = color.LockBits(new Rectangle(Point.Empty, color.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try {
+                var pixels = new int[color.Width];
+                var row = new short[color.Width];
+                for (int y = 0; y < color.Height; y++) {
+                    System.Runtime.InteropServices.Marshal.Copy(bits.Scan0 + y * bits.Stride, pixels, 0, pixels.Length);
+                    for (int x = 0; x < row.Length; x++) {
+                        int c = pixels[x];
+                        row[x] = unchecked((short)(0x8000 | ((c >> 9) & 0x7c00) | ((c >> 6) & 0x3e0) | ((c >> 3) & 31)));
+                    }
+                    Buffer.BlockCopy(row, 0, target, Texture.FirstSurfaceOffset + y * Texture.Width * 2, row.Length * 2);
+                }
+            } finally { color.UnlockBits(bits); }
+            Texture = new SurvivorTexture(target, new[] { (Texture.FirstSurfaceOffset, Texture.Width, Texture.Height) });
+            if (commit) CommitTextureEdits();
+        }
+
+        private MaterialSet? ReadLegacyMaps()
         {
             if (Texture.SurfaceCount != 1) return null;
             int start = Texture.FirstSurfaceOffset, pitch = Texture.Width * 2;
@@ -99,37 +157,14 @@ public sealed partial class BiohazardModelViewerForm
 
         public void ReplaceMap(MaterialSet maps, string key, Bitmap image)
         {
-            if (key is not ("BASE" or "NORM" or "ROUG")) throw new ArgumentException(nameof(key));
+            if (key is not ("BASE" or "NORM" or "ROUG" or "METL")) throw new ArgumentException(nameof(key));
             using var old = maps.Read(key);
             if (image.Size != old.Size)
                 throw new InvalidDataException($"Use a {old.Width} × {old.Height} PNG to preserve the UV layout.");
             using var png = new MemoryStream();
             image.Save(png, ImageFormat.Png);
-            using var payload = new MemoryStream();
-            using var writer = new BinaryWriter(payload);
-            writer.Write("ARK1"u8);
-            foreach (var (tag, original) in maps.Chunks)
-            {
-                byte[] bytes = tag == key ? png.ToArray() : original;
-                writer.Write(Encoding.ASCII.GetBytes(tag));
-                writer.Write(bytes.Length);
-                writer.Write(bytes);
-            }
-            int start = Texture.FirstSurfaceOffset;
-            if (payload.Length > start + Texture.Width * Texture.Height * 2 - maps.Offset)
-                throw new InvalidDataException("The replacement exceeds the available NAB material space.");
-            byte[] next = (byte[])_data.Clone();
-            Array.Clear(next, maps.Offset, maps.End - maps.Offset);
-            payload.ToArray().CopyTo(next, maps.Offset);
-            if (key == "BASE")
-            {
-                byte[] pixels = EncodeSurface(image);
-                for (int y = 0; y < image.Height; y++)
-                    Buffer.BlockCopy(pixels, y * image.Width * 2, next, start + y * Texture.Width * 2, image.Width * 2);
-            }
-            Texture = new SurvivorTexture(next, new[] { (start, Texture.Width, Texture.Height) });
-            _data = next;
-            CommitTextureEdits();
+            _packed[key] = png.ToArray();
+            if (key == "BASE") ApplyPackedColor(commit: true);
         }
     }
 }

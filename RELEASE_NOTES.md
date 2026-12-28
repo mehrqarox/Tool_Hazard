@@ -1,10 +1,8 @@
-# X-Mas Update
+# Tool Hazard v1.0.5
 
-Tool Hazard v1.0.4 for Windows x64. Requires the .NET 8 Desktop Runtime.
+Windows x64 · Requires the .NET 8 Desktop Runtime.
 
-- Snow falls over the main wallpaper from December 1 through January 6. Choose Extras → Christmas snow to preview or disable it.
-- Select a visible model part to move, rotate or scale it directly in the viewport. Transform combines all three tools. Middle-drag to orbit and press Esc to cancel a drag.
-- Export humanoid T-poses to OBJ with materials and textures, then import edits back into classic RE and Survivor NAB models. Keep the original part order and topology. Classic imports update positions and retain native UVs.
-- The optional Blender Live Link add-on is included as ToolHazardBlenderLiveLink.py.
-
-The viewport tools and Blender workflow are experimental. Save edited models to a separate file and verify them before replacing originals.
+- Behind The Mask now lists Extract Game Data first, then Install/Update, a separator and Auto-installer.
+- Auto-installer extracts a Chinese/Taiwanese PC disc image and installs the latest Behind The Mask patch into the same folder. Choose a parent folder with room for a new Biohazard Gun Survivor Game Data directory. For existing installations use Install/Update instead.
+- Faster RE1.5 PLW previews with matching player texture support.
+- Survivor model viewer improvements for classic and packed BTM1 NAB files, including material maps, animation tracks and skin weights. Save edits to separate files; migrated Ark models require a compatible packed-motion loader.

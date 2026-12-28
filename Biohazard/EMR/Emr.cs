@@ -93,6 +93,9 @@ namespace Tool_Hazard.Biohazard.Model
 
         public ReadOnlySpan<byte> GetArmatureParts(int partIndex)
         {
+            if (NumArmatures == 0)
+                return ReadOnlySpan<byte>.Empty;
+
             var armature = GetArmature(partIndex);
             var offset = ArmatureOffset + armature.offset;
             return GetSpan<byte>(offset, armature.count);

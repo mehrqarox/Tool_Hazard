@@ -737,6 +737,9 @@ public class RebirthManager
             if (!extracted)
                 return;
 
+            if (version == BioVersion.BiohazardSurvivor && !File.Exists(Path.Combine(gameDir, SURVIVOR_CR_DLL)))
+                throw new InvalidDataException("Behind The Mask did not install d3d8.dll in the game directory.");
+
             if (version == BioVersion.BiohazardSurvivor &&
                 !string.IsNullOrWhiteSpace(downloadInfo.Version))
             {
@@ -750,11 +753,11 @@ public class RebirthManager
             // Success
             // -------------------------------------------------------------
 
-            SetStatus($"{version} Classic Rebirth installed successfully.");
+            string patchName = version == BioVersion.BiohazardSurvivor ? "Behind The Mask" : $"{version} Classic Rebirth";
+            SetStatus($"{patchName} installed successfully.");
 
             MessageBox.Show(
-                $"{version} Classic Rebirth " +
-                "installed/updated successfully.",
+                $"{patchName} installed/updated successfully.\n\n{gameDir}",
                 "Done",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information
